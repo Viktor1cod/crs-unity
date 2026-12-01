@@ -36,6 +36,9 @@ namespace CRS.Game.UI
         private int lastScreenWidth, lastScreenHeight;
 
         private Transform canvasRoot;
+        private CRS.Game.World.WorldPrototype district;
+        private GameObject districtReturn;
+        private Text districtReturnLabel;
         private Text moneyText, garageText, dayText, langLabel, marketTabLabel, garageTabLabel, nextDayLabel, toastText;
         private Image marketTabImage, garageTabImage;
         private GameObject toastPanel;
@@ -134,6 +137,9 @@ namespace CRS.Game.UI
             Ui.Layout(Ui.CreateRect("Spacer", tabs), flexibleWidth: 1);
             Ui.CreateButton("NextDay", tabs, 22, Theme.Buy, OnNextDay, out nextDayLabel);
 
+            districtReturn = Ui.CreateButton("Return to district", background.transform, 22, Theme.Accent,
+                ReturnToDistrict, out districtReturnLabel).gameObject;
+            districtReturn.SetActive(false);
             mainTutorial = CreateTutorialBanner(background.transform);
             CreateScrollList(background.transform, out scroll, out listContent);
 
@@ -188,6 +194,8 @@ namespace CRS.Game.UI
             lastScreenHeight = Screen.height;
             compact = LogicalWidth() < CompactWidth;
 
+            districtReturn.SetActive(district != null);
+            districtReturnLabel.text = lang == Language.Ru ? "Вернуться в район" : "Return to district";
             var player = session.Player;
             moneyText.text = MoneyFormat.Format(player.Money);
             dayText.text = UiText.Format("top.day", lang, session.Day) + " · " +
@@ -523,6 +531,7 @@ namespace CRS.Game.UI
             }
 
             restartConfirmUntil = 0;
+            if (district != null) district.Exit();
             session = GameSession.NewGame(System.Environment.TickCount);
             SaveGame();
             tab = Tab.Market;
@@ -579,15 +588,17 @@ namespace CRS.Game.UI
 
         private void OpenDistrict()
         {
+            if (district != null) { ReturnToDistrict(); return; }
             SaveGame();
             try
             {
-                CRS.Game.World.WorldPrototype.Open(() =>
+                district = CRS.Game.World.WorldPrototype.Open(() =>
                 {
+                    district = null;
                     canvasRoot.gameObject.SetActive(true);
                     enabled = true;
                     Redraw(resetScroll: false);
-                });
+                }, OpenDistrictMarket);
                 // Hide the trading screen only after the district has initialized successfully.
                 canvasRoot.gameObject.SetActive(false);
                 enabled = false;
@@ -599,6 +610,28 @@ namespace CRS.Game.UI
                     ? "Не удалось открыть район. Попробуйте обновить страницу."
                     : "Could not open the district. Try refreshing the page.");
             }
+        }
+
+        private void OpenDistrictMarket(CRS.Game.World.WorldPrototype world)
+        {
+            district = world;
+            openListing = null; openOwned = null;
+            detailsPanel.SetActive(false);
+            tab = Tab.Market;
+            canvasRoot.gameObject.SetActive(true);
+            enabled = true;
+            Redraw(resetScroll: true);
+        }
+
+        private void ReturnToDistrict()
+        {
+            if (district == null) return;
+            SaveGame();
+            openListing = null; openOwned = null;
+            detailsPanel.SetActive(false);
+            district.Resume();
+            canvasRoot.gameObject.SetActive(false);
+            enabled = false;
         }
 
         private void ToggleLanguage()

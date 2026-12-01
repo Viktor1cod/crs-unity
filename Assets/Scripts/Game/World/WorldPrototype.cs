@@ -10,7 +10,7 @@ using UnityEngine.InputSystem;
 
 namespace CRS.Game.World
 {
-    /// <summary>A deliberately separate driving playground; never changes the trade session.</summary>
+    /// <summary>Driving district; trading actions are delegated to the shared market screen.</summary>
     public sealed class WorldPrototype : MonoBehaviour
     {
         private readonly List<Camera> previousCameras = new List<Camera>();
@@ -23,16 +23,22 @@ namespace CRS.Game.World
         private CanvasScaler uiScaler;
         private int viewportWidth, viewportHeight;
         private Action onClose;
+        private Action<WorldPrototype> onMarket;
+        private Vector3 parkedPosition;
+        private Quaternion parkedRotation;
+        private Button marketButton;
+        private Text marketLabel;
         private float speed;
         private bool left, right, forward, reverse, brake;
         private const float TopSpeed = 16f;
         private static readonly Vector3 Spawn = new Vector3(-40, 0.65f, -35);
 
-        public static void Open(Action onClose)
+        public static WorldPrototype Open(Action onClose, Action<WorldPrototype> onMarket = null)
         {
             var go = new GameObject("WorldPrototype");
             var world = go.AddComponent<WorldPrototype>();
             world.onClose = onClose;
+            world.onMarket = onMarket;
             try { world.Build(); }
             catch
             {
@@ -41,6 +47,7 @@ namespace CRS.Game.World
                 Destroy(go);
                 throw;
             }
+            return world;
         }
 
         private Material Paint(Color color)
@@ -161,6 +168,12 @@ namespace CRS.Game.World
             Ui.CreateButton("Return", buttons, 20, Theme.Tab, Close, out var back); back.text = "К торговле";
             Ui.CreateButton("Reset", buttons, 20, Theme.Tab, ResetCar, out var reset); reset.text = "К гаражу";
             status = Ui.CreateText("Status", top.transform, 19, Color.white);
+            marketButton = Ui.CreateButton("Visit market", root.transform, 22, Theme.Buy, VisitMarket, out marketLabel);
+            var marketRect = (RectTransform)marketButton.transform;
+            marketRect.anchorMin = new Vector2(.5f, 0); marketRect.anchorMax = new Vector2(.5f, 0);
+            marketRect.pivot = new Vector2(.5f, 0); marketRect.anchoredPosition = new Vector2(0, 100);
+            marketRect.sizeDelta = new Vector2(310, 60);
+            marketButton.gameObject.SetActive(false);
             var controls = Ui.CreateRect("Driving controls", root.transform);
             controls.anchorMin = Vector2.zero; controls.anchorMax = new Vector2(1, 0);
             controls.pivot = new Vector2(.5f, 0); controls.sizeDelta = new Vector2(0, 90);
@@ -217,9 +230,45 @@ namespace CRS.Game.World
                 float d = Vector3.Distance(car.position, destinations[i].position);
                 if (d < distance) { distance = d; nearest = i; }
             }
+            bool atMarket = IsAtMarket;
+            marketButton.gameObject.SetActive(atMarket && onMarket != null);
+            marketButton.interactable = car.linearVelocity.magnitude < 1f;
+            marketLabel.text = marketButton.interactable ? "Посмотреть машины" : "Остановитесь у рынка";
+            if (atMarket)
+            {
+                status.text = "Авторынок · парковка\nОсмотр, проверка и торг с продавцом";
+                return;
+            }
             status.text = distance < 7 ? names[nearest] + " · парковка\nУслуги появятся позже. Пока можно исследовать район." :
                 "WASD / стрелки · пробел: тормоз\n" + names[nearest] + ": " + Mathf.RoundToInt(distance) + " м";
         }
+
+        private bool IsAtMarket => destinations.Count > 1 &&
+            Vector2.Distance(new Vector2(car.position.x, car.position.z),
+                new Vector2(destinations[1].position.x, destinations[1].position.z)) < 7f;
+
+        private void VisitMarket()
+        {
+            if (!gameObject.activeSelf || onMarket == null || !IsAtMarket || car.linearVelocity.magnitude >= 1f) return;
+            ClearInput(); speed = 0; car.linearVelocity = Vector3.zero; car.angularVelocity = Vector3.zero;
+            parkedPosition = car.position; parkedRotation = car.rotation;
+            car.transform.SetPositionAndRotation(parkedPosition, parkedRotation);
+            gameObject.SetActive(false);
+            try { onMarket(this); }
+            catch (Exception exception) { Resume(); Debug.LogException(exception); }
+        }
+
+        public void Resume()
+        {
+            ClearInput(); speed = 0;
+            car.transform.SetPositionAndRotation(parkedPosition, parkedRotation);
+            gameObject.SetActive(true);
+            car.position = parkedPosition; car.rotation = parkedRotation;
+            car.linearVelocity = Vector3.zero; car.angularVelocity = Vector3.zero;
+            Follow(true);
+        }
+
+        public void Exit() => Close();
 
         private void UpdateViewport()
         {

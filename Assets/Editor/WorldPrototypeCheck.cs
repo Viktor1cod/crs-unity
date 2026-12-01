@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using CRS.Game.UI;
 using CRS.Game.World;
@@ -37,6 +38,71 @@ namespace CRS.Editor
                 EditorApplication.update += Tick;
             }
             catch (Exception e) { Finish("FAIL: " + e); }
+        }
+
+        [MenuItem("CRS/Check district market in Play Mode")]
+        public static void CheckMarket()
+        {
+            if (!EditorApplication.isPlaying) { Debug.LogError("Enter Play Mode first."); return; }
+            var marketScreen = UnityEngine.Object.FindAnyObjectByType<MarketScreen>();
+            var sessionField = typeof(MarketScreen).GetField("session", Flags);
+            var original = sessionField.GetValue(marketScreen);
+            bool hadSave = PlayerPrefs.HasKey("crs.save");
+            string saved = PlayerPrefs.GetString("crs.save", "");
+            WorldPrototype district = null;
+            string result;
+            try
+            {
+                var session = CRS.Core.Economy.GameSession.NewGame(731);
+                sessionField.SetValue(marketScreen, session);
+                typeof(MarketScreen).GetMethod("OpenDistrict", Flags).Invoke(marketScreen, null);
+                district = UnityEngine.Object.FindAnyObjectByType<WorldPrototype>();
+                var body = (Rigidbody)typeof(WorldPrototype).GetField("car", Flags).GetValue(district);
+                var visit = typeof(WorldPrototype).GetMethod("VisitMarket", Flags);
+                var resume = typeof(MarketScreen).GetMethod("ReturnToDistrict", Flags);
+                var canvas = (Transform)typeof(MarketScreen).GetField("canvasRoot", Flags).GetValue(marketScreen);
+                visit.Invoke(district, null);
+                if (!district.gameObject.activeSelf) throw new Exception("Market opened away from its parking bay");
+                body.position = new Vector3(22, .65f, -27);
+                body.rotation = Quaternion.Euler(0, 90, 0);
+                body.linearVelocity = Vector3.right * 5;
+                visit.Invoke(district, null);
+                if (!district.gameObject.activeSelf) throw new Exception("Market opened while driving");
+                body.linearVelocity = Vector3.zero;
+                var position = body.position; var rotation = body.rotation;
+                visit.Invoke(district, null);
+                if (district.gameObject.activeSelf || !canvas.gameObject.activeSelf || !marketScreen.enabled)
+                    throw new Exception("Market transition failed");
+                if (!ReferenceEquals(session, sessionField.GetValue(marketScreen))) throw new Exception("Session replaced");
+                var listing = session.Market.Listings.First(l => session.PriceFor(l) <= session.Player.Money);
+                typeof(MarketScreen).GetMethod("OpenDetails", Flags).Invoke(marketScreen, new object[] { listing });
+                typeof(MarketScreen).GetMethod("CloseDetails", Flags).Invoke(marketScreen, null);
+                resume.Invoke(marketScreen, null);
+                if (!district.gameObject.activeSelf || canvas.gameObject.activeSelf || body.position != position || Quaternion.Angle(body.rotation, rotation) > .01f)
+                    throw new Exception("Return lost position or rotation");
+                visit.Invoke(district, null);
+                long money = session.Player.Money, price = session.PriceFor(listing);
+                typeof(MarketScreen).GetMethod("OnBuy", Flags).Invoke(marketScreen, new object[] { listing });
+                if (session.Player.Garage.Count != 1 || session.Player.Money != money - price) throw new Exception("Purchase failed");
+                resume.Invoke(marketScreen, null);
+                if (body.position != position || body.linearVelocity.sqrMagnitude > .001f || session.Player.Garage.Count != 1)
+                    throw new Exception("Return after purchase lost state");
+                var loaded = CRS.Game.SaveStorage.Load();
+                if (loaded == null || loaded.Player.Money != session.Player.Money || loaded.Player.Garage.Count != 1)
+                    throw new Exception("Purchase was not saved");
+                result = "PASS: distance/speed guards; inspection cancel; repeated entry; shared session; purchase; saved progress; position/rotation restored.";
+            }
+            catch (Exception e) { result = "FAIL: " + e; }
+            finally
+            {
+                sessionField.SetValue(marketScreen, original);
+                if (district != null) district.Exit();
+                if (hadSave) PlayerPrefs.SetString("crs.save", saved); else PlayerPrefs.DeleteKey("crs.save");
+                PlayerPrefs.Save();
+            }
+            Directory.CreateDirectory("Builds");
+            File.WriteAllText("Builds/MarketJourneyCheck.txt", result);
+            Debug.Log(result);
         }
 
         private static void Tick()
