@@ -40,6 +40,9 @@ jobs:
       - name: Run EditMode tests
         id: tests
         uses: game-ci/unity-test-runner@v4
+        env:
+          # CLI release lookup reads the environment, not the githubToken input.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           testMode: editmode
           githubToken: ${{ secrets.GITHUB_TOKEN }}
@@ -50,7 +53,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: test-results
-          path: ${{ steps.tests.outputs.artifactsPath }}
+          path: ${{ steps.tests.outputs.artifactsPath || 'artifacts' }}
+          if-no-files-found: warn
 
   build-web:
     name: Build Web
