@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using CRS.Game.UI;
+using CRS.Core.Cars;
+using CRS.Core.Economy;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
@@ -28,6 +30,8 @@ namespace CRS.Game.World
         private Quaternion parkedRotation;
         private Button marketButton;
         private Text marketLabel;
+        private Text vehicleLabel;
+        public OwnedCar CurrentVehicle { get; private set; }
         private float speed;
         private bool left, right, forward, reverse, brake;
         private const float TopSpeed = 16f;
@@ -162,11 +166,13 @@ namespace CRS.Game.World
             UpdateViewport();
             var top = Ui.CreateImage("Top", root.transform, new Color(.07f, .10f, .13f, .94f));
             top.rectTransform.anchorMin = new Vector2(0, 1); top.rectTransform.anchorMax = Vector2.one;
-            top.rectTransform.pivot = new Vector2(.5f, 1); top.rectTransform.sizeDelta = new Vector2(0, 130);
+            top.rectTransform.pivot = new Vector2(.5f, 1); top.rectTransform.sizeDelta = new Vector2(0, 170);
             Ui.Vertical(top.gameObject, 4, Ui.Pad(12));
             var buttons = Ui.CreateRect("Actions", top.transform); Ui.Horizontal(buttons.gameObject, 8);
             Ui.CreateButton("Return", buttons, 20, Theme.Tab, Close, out var back); back.text = "К торговле";
             Ui.CreateButton("Reset", buttons, 20, Theme.Tab, ResetCar, out var reset); reset.text = "К гаражу";
+            vehicleLabel = Ui.CreateText("Vehicle", top.transform, 19, Color.white);
+            SetVehicle(null, Language.Ru);
             status = Ui.CreateText("Status", top.transform, 19, Color.white);
             marketButton = Ui.CreateButton("Visit market", root.transform, 22, Theme.Buy, VisitMarket, out marketLabel);
             var marketRect = (RectTransform)marketButton.transform;
@@ -266,6 +272,15 @@ namespace CRS.Game.World
             car.position = parkedPosition; car.rotation = parkedRotation;
             car.linearVelocity = Vector3.zero; car.angularVelocity = Vector3.zero;
             Follow(true);
+        }
+
+        public void SetVehicle(OwnedCar owned, Language language)
+        {
+            CurrentVehicle = owned;
+            vehicleLabel.text = owned == null
+                ? (language == Language.Ru ? "Стартовая машина · бесплатно" : "Starter car · free")
+                : (language == Language.Ru ? "За рулём: " : "Driving: ") + owned.Car.Title(language);
+            car.gameObject.name = owned == null ? "Starter car" : "Owned car " + owned.ListingId;
         }
 
         public void Exit() => Close();

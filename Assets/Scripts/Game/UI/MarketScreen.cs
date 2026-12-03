@@ -37,6 +37,7 @@ namespace CRS.Game.UI
 
         private Transform canvasRoot;
         private CRS.Game.World.WorldPrototype district;
+        private OwnedCar drivingCar;
         private GameObject districtReturn;
         private Text districtReturnLabel;
         private Text moneyText, garageText, dayText, langLabel, marketTabLabel, garageTabLabel, nextDayLabel, toastText;
@@ -215,7 +216,10 @@ namespace CRS.Game.UI
                 Ui.CreateButton("Sound", listContent, 20, Theme.Tab, () => { PlatformRuntime.Instance.ToggleSound(); Redraw(false); }, out var soundLabel);
                 soundLabel.text = lang == Language.Ru ? (PlatformRuntime.Instance.Muted ? "Звук: выкл." : "Звук: вкл.") : (PlatformRuntime.Instance.Muted ? "Sound: off" : "Sound: on");
                 Ui.CreateButton("District", listContent, 22, Theme.Accent, OpenDistrict, out var districtLabel);
-                districtLabel.text = lang == Language.Ru ? "Поездить по району · прототип" : "Drive around the district · prototype";
+                ResolveDrivingCar();
+                districtLabel.text = drivingCar == null
+                    ? (lang == Language.Ru ? "Поехать на стартовой машине" : "Drive the starter car")
+                    : (lang == Language.Ru ? "Поехать: " : "Drive: ") + drivingCar.Car.Title(lang);
             }
             if (tab == Tab.Market)
             {
@@ -287,6 +291,21 @@ namespace CRS.Game.UI
                 MoneyFormat.Format(sale != null ? sale.AskingPrice : Workshop.EstimateNow(owned)),
                 UiText.Get("btn.workshop", lang), hasOffers ? Theme.Buy : Theme.Accent, true,
                 () => OpenWorkshop(owned));
+            Ui.CreateButton("Drive owned car", listContent, 22, Theme.Accent,
+                () => DriveOwnedCar(owned), out var driveLabel);
+            driveLabel.text = (lang == Language.Ru ? "Поехать: " : "Drive: ") + owned.Car.Title(lang);
+        }
+
+        private void ResolveDrivingCar()
+        {
+            if (!session.Player.Owns(drivingCar)) drivingCar = session.Player.Garage.FirstOrDefault();
+        }
+
+        private void DriveOwnedCar(OwnedCar owned)
+        {
+            if (!session.Player.Owns(owned)) return;
+            drivingCar = owned;
+            OpenDistrict();
         }
 
         /// <summary>
@@ -599,6 +618,8 @@ namespace CRS.Game.UI
                     enabled = true;
                     Redraw(resetScroll: false);
                 }, OpenDistrictMarket);
+                ResolveDrivingCar();
+                district.SetVehicle(drivingCar, lang);
                 // Hide the trading screen only after the district has initialized successfully.
                 canvasRoot.gameObject.SetActive(false);
                 enabled = false;
@@ -629,6 +650,8 @@ namespace CRS.Game.UI
             SaveGame();
             openListing = null; openOwned = null;
             detailsPanel.SetActive(false);
+            ResolveDrivingCar();
+            district.SetVehicle(drivingCar, lang);
             district.Resume();
             canvasRoot.gameObject.SetActive(false);
             enabled = false;

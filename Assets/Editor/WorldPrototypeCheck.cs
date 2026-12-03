@@ -40,6 +40,32 @@ namespace CRS.Editor
             catch (Exception e) { Finish("FAIL: " + e); }
         }
 
+        // Run with -batchmode -executeMethod CRS.Editor.WorldPrototypeCheck.RunMarketBatch.
+        public static void RunMarketBatch()
+        {
+            SessionState.SetBool("CRS.MarketBatch", true);
+            EditorApplication.isPlaying = true;
+        }
+
+        [InitializeOnLoadMethod]
+        private static void RegisterBatchCheck()
+        {
+            EditorApplication.playModeStateChanged += state =>
+            {
+                if (state != PlayModeStateChange.EnteredPlayMode || !SessionState.GetBool("CRS.MarketBatch", false)) return;
+                SessionState.SetBool("CRS.MarketBatch", false);
+                EditorApplication.delayCall += () =>
+                {
+                    try
+                    {
+                        CheckMarket();
+                        EditorApplication.Exit(File.ReadAllText("Builds/MarketJourneyCheck.txt").StartsWith("PASS:") ? 0 : 1);
+                    }
+                    catch (Exception e) { Debug.LogException(e); EditorApplication.Exit(1); }
+                };
+            };
+        }
+
         [MenuItem("CRS/Check district market in Play Mode")]
         public static void CheckMarket()
         {
@@ -47,6 +73,8 @@ namespace CRS.Editor
             var marketScreen = UnityEngine.Object.FindAnyObjectByType<MarketScreen>();
             var sessionField = typeof(MarketScreen).GetField("session", Flags);
             var original = sessionField.GetValue(marketScreen);
+            var drivingField = typeof(MarketScreen).GetField("drivingCar", Flags);
+            var originalDriving = drivingField.GetValue(marketScreen);
             bool hadSave = PlayerPrefs.HasKey("crs.save");
             string saved = PlayerPrefs.GetString("crs.save", "");
             WorldPrototype district = null;
@@ -57,6 +85,7 @@ namespace CRS.Editor
                 sessionField.SetValue(marketScreen, session);
                 typeof(MarketScreen).GetMethod("OpenDistrict", Flags).Invoke(marketScreen, null);
                 district = UnityEngine.Object.FindAnyObjectByType<WorldPrototype>();
+                if (district.CurrentVehicle != null) throw new Exception("Empty garage did not use starter car");
                 var body = (Rigidbody)typeof(WorldPrototype).GetField("car", Flags).GetValue(district);
                 var visit = typeof(WorldPrototype).GetMethod("VisitMarket", Flags);
                 var resume = typeof(MarketScreen).GetMethod("ReturnToDistrict", Flags);
@@ -87,15 +116,40 @@ namespace CRS.Editor
                 resume.Invoke(marketScreen, null);
                 if (body.position != position || body.linearVelocity.sqrMagnitude > .001f || session.Player.Garage.Count != 1)
                     throw new Exception("Return after purchase lost state");
+                if (district.CurrentVehicle != session.Player.Garage[0]) throw new Exception("Purchased car was not selected");
                 var loaded = CRS.Game.SaveStorage.Load();
                 if (loaded == null || loaded.Player.Money != session.Player.Money || loaded.Player.Garage.Count != 1)
                     throw new Exception("Purchase was not saved");
-                result = "PASS: distance/speed guards; inspection cancel; repeated entry; shared session; purchase; saved progress; position/rotation restored.";
+                visit.Invoke(district, null);
+                var first = session.Player.Garage[0];
+                session.Player.Earn(1000000);
+                var secondListing = session.Market.Listings.First();
+                typeof(MarketScreen).GetMethod("OnBuy", Flags).Invoke(marketScreen, new object[] { secondListing });
+                var second = session.Player.Garage.Last();
+                typeof(MarketScreen).GetMethod("DriveOwnedCar", Flags).Invoke(marketScreen, new object[] { second });
+                if (district.CurrentVehicle != second || body.position != position) throw new Exception("Selected car/position lost");
+                visit.Invoke(district, null);
+                var blockedListing = session.Market.Listings.First();
+                long before = session.Player.Money;
+                typeof(MarketScreen).GetMethod("OnBuy", Flags).Invoke(marketScreen, new object[] { blockedListing });
+                if (session.Player.Garage.Count != 2 || session.Player.Money != before) throw new Exception("Full garage accepted purchase");
+                session.Player.RemoveCar(second);
+                resume.Invoke(marketScreen, null);
+                if (district.CurrentVehicle != first) throw new Exception("Removed car remained selected");
+                visit.Invoke(district, null);
+                session.Player.RemoveCar(first);
+                session.Player.Spend(session.Player.Money);
+                typeof(MarketScreen).GetMethod("OnBuy", Flags).Invoke(marketScreen, new object[] { blockedListing });
+                if (session.Player.Garage.Count != 0 || session.Player.Money != 0) throw new Exception("Unaffordable purchase accepted");
+                resume.Invoke(marketScreen, null);
+                if (district.CurrentVehicle != null) throw new Exception("Starter fallback failed");
+                result = "PASS: vehicle selection; removed car fallback; empty/full garage; insufficient funds; distance/speed guards; inspection cancel; repeated entry; shared session; purchase; saved progress; position/rotation restored.";
             }
             catch (Exception e) { result = "FAIL: " + e; }
             finally
             {
                 sessionField.SetValue(marketScreen, original);
+                drivingField.SetValue(marketScreen, originalDriving);
                 if (district != null) district.Exit();
                 if (hadSave) PlayerPrefs.SetString("crs.save", saved); else PlayerPrefs.DeleteKey("crs.save");
                 PlayerPrefs.Save();
