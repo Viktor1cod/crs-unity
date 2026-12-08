@@ -26,6 +26,7 @@ namespace CRS.Game.World
         private int viewportWidth, viewportHeight;
         private Action onClose;
         private Action<WorldPrototype> onMarket;
+        private Action<WorldPrototype, int> onService;
         private Vector3 parkedPosition;
         private Quaternion parkedRotation;
         private Button marketButton;
@@ -37,12 +38,13 @@ namespace CRS.Game.World
         private const float TopSpeed = 16f;
         private static readonly Vector3 Spawn = new Vector3(-40, 0.65f, -35);
 
-        public static WorldPrototype Open(Action onClose, Action<WorldPrototype> onMarket = null)
+        public static WorldPrototype Open(Action onClose, Action<WorldPrototype> onMarket = null, Action<WorldPrototype, int> onService = null)
         {
             var go = new GameObject("WorldPrototype");
             var world = go.AddComponent<WorldPrototype>();
             world.onClose = onClose;
             world.onMarket = onMarket;
+            world.onService = onService;
             try { world.Build(); }
             catch
             {
@@ -174,7 +176,7 @@ namespace CRS.Game.World
             vehicleLabel = Ui.CreateText("Vehicle", top.transform, 19, Color.white);
             SetVehicle(null, Language.Ru);
             status = Ui.CreateText("Status", top.transform, 19, Color.white);
-            marketButton = Ui.CreateButton("Visit market", root.transform, 22, Theme.Buy, VisitMarket, out marketLabel);
+            marketButton = Ui.CreateButton("Visit market", root.transform, 22, Theme.Buy, VisitNearby, out marketLabel);
             var marketRect = (RectTransform)marketButton.transform;
             marketRect.anchorMin = new Vector2(.5f, 0); marketRect.anchorMax = new Vector2(.5f, 0);
             marketRect.pivot = new Vector2(.5f, 0); marketRect.anchoredPosition = new Vector2(0, 100);
@@ -236,31 +238,48 @@ namespace CRS.Game.World
                 float d = Vector3.Distance(car.position, destinations[i].position);
                 if (d < distance) { distance = d; nearest = i; }
             }
-            bool atMarket = IsAtMarket;
-            marketButton.gameObject.SetActive(atMarket && onMarket != null);
-            marketButton.interactable = car.linearVelocity.magnitude < 1f;
-            marketLabel.text = marketButton.interactable ? "Посмотреть машины" : "Остановитесь у рынка";
-            if (atMarket)
-            {
-                status.text = "Авторынок · парковка\nОсмотр, проверка и торг с продавцом";
-                return;
-            }
-            status.text = distance < 7 ? names[nearest] + " · парковка\nУслуги появятся позже. Пока можно исследовать район." :
-                "WASD / стрелки · пробел: тормоз\n" + names[nearest] + ": " + Mathf.RoundToInt(distance) + " м";
+            int location = ParkedLocation;
+            bool supported = location == 1 ? onMarket != null : onService != null;
+            bool needsCar = location >= 2 && CurrentVehicle == null;
+            marketButton.gameObject.SetActive(location >= 0 && supported);
+            marketButton.interactable = car.linearVelocity.magnitude < 1f && !needsCar;
+            string[] actions = { "Открыть гараж", "Посмотреть машины", "Ремонт и диагностика", "Мойка и полировка" };
+            marketLabel.text = needsCar ? "Нужна своя машина" : car.linearVelocity.magnitude >= 1f
+                ? "Остановитесь на парковке" : location >= 0 ? actions[location] : "";
+            status.text = location >= 0
+                ? names[location] + " · парковка\n" + (needsCar ? "Купите машину на авторынке и выберите её в гараже." : "Остановитесь и нажмите кнопку услуги.")
+                : "WASD / стрелки · пробел: тормоз\n" + names[nearest] + ": " + Mathf.RoundToInt(distance) + " м";
         }
 
-        private bool IsAtMarket => destinations.Count > 1 &&
-            Vector2.Distance(new Vector2(car.position.x, car.position.z),
-                new Vector2(destinations[1].position.x, destinations[1].position.z)) < 7f;
-
-        private void VisitMarket()
+        // Destination order: garage, market, workshop, car wash.
+        private int ParkedLocation
         {
-            if (!gameObject.activeSelf || onMarket == null || !IsAtMarket || car.linearVelocity.magnitude >= 1f) return;
+            get
+            {
+                for (int i = 0; i < destinations.Count; i++)
+                    if (Vector2.Distance(new Vector2(car.position.x, car.position.z),
+                        new Vector2(destinations[i].position.x, destinations[i].position.z)) < 7f) return i;
+                return -1;
+            }
+        }
+
+        private void VisitMarket() => VisitLocation(1);
+        private void VisitNearby() => VisitLocation(ParkedLocation);
+
+        private void VisitLocation(int location)
+        {
+            if (!gameObject.activeSelf || location < 0 || ParkedLocation != location || car.linearVelocity.magnitude >= 1f) return;
+            if (location == 1 ? onMarket == null : onService == null) return;
+            if (location >= 2 && CurrentVehicle == null) return;
             ClearInput(); speed = 0; car.linearVelocity = Vector3.zero; car.angularVelocity = Vector3.zero;
             parkedPosition = car.position; parkedRotation = car.rotation;
             car.transform.SetPositionAndRotation(parkedPosition, parkedRotation);
             gameObject.SetActive(false);
-            try { onMarket(this); }
+            try
+            {
+                if (location == 1) onMarket(this);
+                else onService(this, location);
+            }
             catch (Exception exception) { Resume(); Debug.LogException(exception); }
         }
 

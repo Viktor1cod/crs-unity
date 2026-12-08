@@ -55,6 +55,7 @@ namespace CRS.Game.UI
 
         private void CloseDetails()
         {
+            if (district != null && workshopView != WorkshopView.All) { ReturnToDistrict(); return; }
             openListing = null;
             openOwned = null;
             detailsPanel.SetActive(false);

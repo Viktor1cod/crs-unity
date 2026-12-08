@@ -120,6 +120,8 @@ namespace CRS.Editor
                 var loaded = CRS.Game.SaveStorage.Load();
                 if (loaded == null || loaded.Player.Money != session.Player.Money || loaded.Player.Garage.Count != 1)
                     throw new Exception("Purchase was not saved");
+                CheckServices(marketScreen, district, body, session);
+                body.position = position; body.rotation = rotation;
                 visit.Invoke(district, null);
                 var first = session.Player.Garage[0];
                 session.Player.Earn(1000000);
@@ -143,7 +145,10 @@ namespace CRS.Editor
                 if (session.Player.Garage.Count != 0 || session.Player.Money != 0) throw new Exception("Unaffordable purchase accepted");
                 resume.Invoke(marketScreen, null);
                 if (district.CurrentVehicle != null) throw new Exception("Starter fallback failed");
-                result = "PASS: vehicle selection; removed car fallback; empty/full garage; insufficient funds; distance/speed guards; inspection cancel; repeated entry; shared session; purchase; saved progress; position/rotation restored.";
+                body.position = new Vector3(22, .65f, 27);
+                typeof(WorldPrototype).GetMethod("VisitNearby", Flags).Invoke(district, null);
+                if (!district.gameObject.activeSelf) throw new Exception("Starter car entered paid service");
+                result = "PASS: garage/workshop/wash transitions; service filters; repair/diagnose/wash/polish; repeat-click protection; saved service state; vehicle selection; removed car fallback; empty/full garage; insufficient funds; distance/speed guards; inspection cancel; repeated entry; shared session; purchase; saved progress; position/rotation restored.";
             }
             catch (Exception e) { result = "FAIL: " + e; }
             finally
@@ -157,6 +162,67 @@ namespace CRS.Editor
             Directory.CreateDirectory("Builds");
             File.WriteAllText("Builds/MarketJourneyCheck.txt", result);
             Debug.Log(result);
+        }
+
+        private static void CheckServices(MarketScreen screen, WorldPrototype district, Rigidbody body,
+            CRS.Core.Economy.GameSession session)
+        {
+            var owned = session.Player.Garage[0];
+            var visit = typeof(WorldPrototype).GetMethod("VisitNearby", Flags);
+            var close = typeof(MarketScreen).GetMethod("CloseDetails", Flags);
+            var resume = typeof(MarketScreen).GetMethod("ReturnToDistrict", Flags);
+            var content = (Transform)typeof(MarketScreen).GetField("detailsContent", Flags).GetValue(screen);
+            Func<UnityEngine.UI.Button[]> buttons = () => content.GetComponentsInChildren<UnityEngine.UI.Button>();
+            body.position = new Vector3(-22, .65f, 27);
+            body.linearVelocity = Vector3.right * 5;
+            visit.Invoke(district, null);
+            if (!district.gameObject.activeSelf) throw new Exception("Service opened while driving");
+            body.linearVelocity = Vector3.zero;
+            visit.Invoke(district, null);
+            if (district.gameObject.activeSelf || buttons().Any(b => b.name == "Fix")) throw new Exception("Wash transition/filter failed");
+            var wash = buttons().First(b => b.name == "Do");
+            session.Player.Spend(session.Player.Money);
+            wash.onClick.Invoke();
+            if (owned.Car.IsWashed || session.Player.Money != 0) throw new Exception("Free wash without funds");
+            session.Player.Earn(1000000);
+            wash = buttons().First(b => b.name == "Do");
+            long before = session.Player.Money;
+            wash.onClick.Invoke(); wash.onClick.Invoke();
+            if (!owned.Car.IsWashed || before - session.Player.Money != CRS.Core.Repairs.RepairPricing.WashPrice)
+                throw new Exception("Wash price or duplicate charge");
+            var polish = buttons().Last(b => b.name == "Do");
+            before = session.Player.Money;
+            polish.onClick.Invoke(); polish.onClick.Invoke();
+            if (!owned.Car.IsPolished || before - session.Player.Money != CRS.Core.Repairs.RepairPricing.PolishPrice(owned.Car))
+                throw new Exception("Polish price or duplicate charge");
+            close.Invoke(screen, null);
+            if (!district.gameObject.activeSelf || body.position != new Vector3(-22, .65f, 27)) throw new Exception("Wash return failed");
+            body.position = new Vector3(22, .65f, 27);
+            visit.Invoke(district, null);
+            if (district.gameObject.activeSelf || buttons().Count(b => b.name == "Do") != 1) throw new Exception("Workshop transition/filter failed");
+            var diagnose = buttons().Single(b => b.name == "Do");
+            before = session.Player.Money;
+            diagnose.onClick.Invoke(); diagnose.onClick.Invoke();
+            if (!owned.Report.DiagnosticsDone || before - session.Player.Money != CRS.Core.Repairs.Workshop.DiagnosticsPrice(owned))
+                throw new Exception("Diagnostics price or duplicate charge");
+            var part = CRS.Core.Cars.Car.Components.First(c => CRS.Core.Repairs.Workshop.CanRepair(owned, c));
+            long quote = CRS.Core.Repairs.Workshop.Quote(owned, part);
+            var repair = buttons().First(b => b.name == "Fix" && b.interactable);
+            before = session.Player.Money;
+            repair.onClick.Invoke(); repair.onClick.Invoke();
+            if (CRS.Core.Repairs.Workshop.CanRepair(owned, part) || before - session.Player.Money != quote)
+                throw new Exception("Repair price or duplicate charge");
+            close.Invoke(screen, null);
+            if (!district.gameObject.activeSelf || body.position != new Vector3(22, .65f, 27)) throw new Exception("Workshop return failed");
+            body.position = new Vector3(-22, .65f, -27);
+            visit.Invoke(district, null);
+            if (district.gameObject.activeSelf || typeof(MarketScreen).GetField("tab", Flags).GetValue(screen).ToString() != "Garage")
+                throw new Exception("Garage transition failed");
+            resume.Invoke(screen, null);
+            var loaded = CRS.Game.SaveStorage.Load();
+            var saved = loaded.Player.Garage[0];
+            if (loaded.Player.Money != session.Player.Money || !saved.Car.IsWashed || !saved.Car.IsPolished ||
+                !saved.Report.DiagnosticsDone || CRS.Core.Repairs.Workshop.CanRepair(saved, part)) throw new Exception("Service state not saved");
         }
 
         private static void Tick()

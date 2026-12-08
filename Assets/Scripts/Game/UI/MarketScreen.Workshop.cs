@@ -18,6 +18,8 @@ namespace CRS.Game.UI
     {
         /// <summary>The player chose to keep the rolled-back odometer reading in the ad.</summary>
         private bool hideRealMileage;
+        private enum WorkshopView { All, Repair, Wash }
+        private WorkshopView workshopView;
 
         /// <summary>The player knows the odometer was rolled back and can choose what the ad says.</summary>
         private static bool CanStateRealMileage(OwnedCar owned) =>
@@ -27,6 +29,7 @@ namespace CRS.Game.UI
 
         private void OpenWorkshop(OwnedCar owned)
         {
+            workshopView = WorkshopView.All;
             hideRealMileage = false;
             openOwned = owned;
             openListing = null;
@@ -41,24 +44,37 @@ namespace CRS.Game.UI
             var player = session.Player;
 
             detailsMoneyText.text = MoneyFormat.Format(player.Money);
-            backLabel.text = UiText.Get("btn.back", lang);
+            backLabel.text = workshopView == WorkshopView.All ? UiText.Get("btn.back", lang)
+                : lang == Language.Ru ? "Вернуться в район" : "Return to district";
             ClearChildren(detailsContent);
 
             long valueNow = Workshop.EstimateNow(owned);
-            var sale = session.SaleFor(owned);
-            long marketPrice = SalePricing.PriceAt(car, 0, StatesRealMileage(owned));
-            if (sale == null)
-                AddCard(detailsContent, owned.ListingId, car, GarageDetails(owned), null,
-                    MoneyFormat.Format(valueNow),
-                    UiText.Format("sale.list_btn", lang, MoneyFormat.Format(marketPrice)), Theme.Buy, true,
-                    () => OnList(owned, marketPrice));
-            else
-                AddCard(detailsContent, owned.ListingId, car, GarageDetails(owned), null,
-                    MoneyFormat.Format(sale.AskingPrice),
-                    UiText.Get("sale.unlist", lang), Theme.Tab, true,
-                    () => OnUnlist(owned));
+            if (workshopView == WorkshopView.All)
+            {
+                var sale = session.SaleFor(owned);
+                long marketPrice = SalePricing.PriceAt(car, 0, StatesRealMileage(owned));
+                if (sale == null)
+                    AddCard(detailsContent, owned.ListingId, car, GarageDetails(owned), null,
+                        MoneyFormat.Format(valueNow),
+                        UiText.Format("sale.list_btn", lang, MoneyFormat.Format(marketPrice)), Theme.Buy, true,
+                        () => OnList(owned, marketPrice));
+                else
+                    AddCard(detailsContent, owned.ListingId, car, GarageDetails(owned), null,
+                        MoneyFormat.Format(sale.AskingPrice),
+                        UiText.Get("sale.unlist", lang), Theme.Tab, true,
+                        () => OnUnlist(owned));
 
-            AddSaleSection(owned, sale);
+                AddSaleSection(owned, sale);
+
+            }
+            else
+            {
+                string place = workshopView == WorkshopView.Repair
+                    ? (lang == Language.Ru ? "СТО" : "Workshop")
+                    : (lang == Language.Ru ? "Автомойка" : "Car wash");
+                AddCard(detailsContent, owned.ListingId, car, GarageDetails(owned), null,
+                    MoneyFormat.Format(valueNow), place, Theme.Tab, false, null);
+            }
 
             // Value
             AddSection(UiText.Get("section.value", lang));
@@ -71,43 +87,55 @@ namespace CRS.Game.UI
             AddLine(UiText.Format("value.invested", lang, MoneyFormat.Format(owned.TotalCost),
                 MoneyFormat.Format(owned.PurchasePrice), MoneyFormat.Format(owned.Invested)), Theme.Muted);
 
-            // Repairs
-            AddSection(UiText.Get("section.repair", lang));
-            foreach (var component in Car.Components)
+            if (workshopView != WorkshopView.Wash)
             {
-                var part = component;
-                bool canRepair = Workshop.CanRepair(owned, part);
-                long quote = Workshop.Quote(owned, part);
-                int shown = owned.KnowsDefects(part) ? car.TrueCondition(part) : car.VisibleCondition(part);
-                AddRepairRow(UiText.Get(UiText.ComponentKey(part), lang), shown,
-                    canRepair ? UiText.Format("repair.btn", lang, MoneyFormat.Format(quote)) : UiText.Get("repair.ok", lang),
-                    canRepair, player.Money >= quote, () => OnRepair(owned, part));
-            }
-            foreach (var defect in car.HiddenDefects)
-            {
-                if (!owned.KnowsDefects(defect.Component)) continue;
-                AddLine(UiText.Format("defect.line", lang,
-                    UiText.Get(UiText.ComponentKey(defect.Component), lang),
-                    UiText.Get("severity." + defect.Severity, lang),
-                    MoneyFormat.Format(defect.RepairCost)), Theme.Warning);
+                // Repairs
+                AddSection(UiText.Get("section.repair", lang));
+                foreach (var component in Car.Components)
+                {
+                    var part = component;
+                    bool canRepair = Workshop.CanRepair(owned, part);
+                    long quote = Workshop.Quote(owned, part);
+                    int shown = owned.KnowsDefects(part) ? car.TrueCondition(part) : car.VisibleCondition(part);
+                    AddRepairRow(UiText.Get(UiText.ComponentKey(part), lang), shown,
+                        canRepair ? UiText.Format("repair.btn", lang, MoneyFormat.Format(quote)) : UiText.Get("repair.ok", lang),
+                        canRepair, player.Money >= quote, () => OnRepair(owned, part));
+                }
+                foreach (var defect in car.HiddenDefects)
+                {
+                    if (!owned.KnowsDefects(defect.Component)) continue;
+                    AddLine(UiText.Format("defect.line", lang,
+                        UiText.Get(UiText.ComponentKey(defect.Component), lang),
+                        UiText.Get("severity." + defect.Severity, lang),
+                        MoneyFormat.Format(defect.RepairCost)), Theme.Warning);
+                }
+
             }
 
             // Detailing and checks
-            AddSection(UiText.Get("section.care", lang));
-            AddCheckRow(UiText.Get("care.wash", lang), null, Theme.Money,
-                UiText.Format("care.btn", lang, MoneyFormat.Format(RepairPricing.WashPrice)),
-                car.IsWashed, () => OnCare(UiText.Get("care.wash", lang), Workshop.Wash(player, owned), RepairPricing.WashPrice));
-            long polishPrice = RepairPricing.PolishPrice(car);
-            AddCheckRow(UiText.Get("care.polish", lang), null, Theme.Money,
-                UiText.Format("care.btn", lang, MoneyFormat.Format(polishPrice)),
-                car.IsPolished, () => OnCare(UiText.Get("care.polish", lang), Workshop.Polish(player, owned), polishPrice));
+            if (workshopView != WorkshopView.Repair)
+            {
+                AddSection(UiText.Get("section.care", lang));
+                AddCheckRow(UiText.Get("care.wash", lang), null, Theme.Money,
+                    UiText.Format("care.btn", lang, MoneyFormat.Format(RepairPricing.WashPrice)),
+                    car.IsWashed, () => OnCare(UiText.Get("care.wash", lang), Workshop.Wash(player, owned), RepairPricing.WashPrice));
+                long polishPrice = RepairPricing.PolishPrice(car);
+                AddCheckRow(UiText.Get("care.polish", lang), null, Theme.Money,
+                    UiText.Format("care.btn", lang, MoneyFormat.Format(polishPrice)),
+                    car.IsPolished, () => OnCare(UiText.Get("care.polish", lang), Workshop.Polish(player, owned), polishPrice));
 
-            long diagnosticsPrice = Workshop.DiagnosticsPrice(owned);
-            DiagnosticsResult(car, owned.Report, out string diagText, out Color diagColor);
-            AddCheckRow(UiText.Get("check.diag", lang), diagText, diagColor,
-                UiText.Format("check.diag_btn", lang, MoneyFormat.Format(diagnosticsPrice)),
-                owned.Report.DiagnosticsDone,
-                () => OnCare(UiText.Get("check.diag", lang), Workshop.Diagnose(player, owned), diagnosticsPrice));
+            }
+
+            if (workshopView != WorkshopView.Wash)
+            {
+                long diagnosticsPrice = Workshop.DiagnosticsPrice(owned);
+                DiagnosticsResult(car, owned.Report, out string diagText, out Color diagColor);
+                AddCheckRow(UiText.Get("check.diag", lang), diagText, diagColor,
+                    UiText.Format("check.diag_btn", lang, MoneyFormat.Format(diagnosticsPrice)),
+                    owned.Report.DiagnosticsDone,
+                    () => OnCare(UiText.Get("check.diag", lang), Workshop.Diagnose(player, owned), diagnosticsPrice));
+
+            }
 
             RefreshTutorial();
             if (resetScroll) detailsScroll.ScrollToTop();

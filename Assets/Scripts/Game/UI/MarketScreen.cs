@@ -617,7 +617,7 @@ namespace CRS.Game.UI
                     canvasRoot.gameObject.SetActive(true);
                     enabled = true;
                     Redraw(resetScroll: false);
-                }, OpenDistrictMarket);
+                }, OpenDistrictMarket, OpenDistrictService);
                 ResolveDrivingCar();
                 district.SetVehicle(drivingCar, lang);
                 // Hide the trading screen only after the district has initialized successfully.
@@ -636,6 +636,7 @@ namespace CRS.Game.UI
         private void OpenDistrictMarket(CRS.Game.World.WorldPrototype world)
         {
             district = world;
+            workshopView = WorkshopView.All;
             openListing = null; openOwned = null;
             detailsPanel.SetActive(false);
             tab = Tab.Market;
@@ -644,9 +645,23 @@ namespace CRS.Game.UI
             Redraw(resetScroll: true);
         }
 
+        private void OpenDistrictService(CRS.Game.World.WorldPrototype world, int location)
+        {
+            OpenDistrictMarket(world);
+            tab = Tab.Garage;
+            Redraw(resetScroll: true);
+            if (location == 0) return;
+            var owned = world.CurrentVehicle;
+            if (!session.Player.Owns(owned)) { ReturnToDistrict(); return; }
+            OpenWorkshop(owned);
+            workshopView = location == 2 ? WorkshopView.Repair : WorkshopView.Wash;
+            RedrawDetails(resetScroll: true);
+        }
+
         private void ReturnToDistrict()
         {
             if (district == null) return;
+            workshopView = WorkshopView.All;
             SaveGame();
             openListing = null; openOwned = null;
             detailsPanel.SetActive(false);
