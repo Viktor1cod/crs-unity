@@ -62,6 +62,11 @@ namespace CRS.Game.UI
             PlatformRuntime.EnsureCreated();
             lang = (Language)PlayerPrefs.GetInt("crs.language", PlatformRuntime.RussianByDefault ? (int)Language.Ru : (int)Language.En);
             session = SaveStorage.Load() ?? GameSession.NewGame(System.Environment.TickCount);
+            if (session.District != null)
+            {
+                drivingCar = session.Player.Garage.FirstOrDefault(c => c.ListingId == session.District.selectedListingId);
+                if (session.District.selectedListingId != 0 && drivingCar == null) session.District.hasPosition = false;
+            }
             Ui.LoadFont();
             EnsureEventSystem();
             Build();
@@ -69,6 +74,10 @@ namespace CRS.Game.UI
             toastPanel.transform.SetAsLastSibling();
             Redraw(resetScroll: true);
         }
+
+        private void Start() => OpenDistrict();
+        private void OnApplicationFocus(bool focused) { if (!focused && session != null) SaveGame(); }
+        private void OnApplicationPause(bool paused) { if (paused && session != null) SaveGame(); }
 
         private void Update()
         {
@@ -538,7 +547,16 @@ namespace CRS.Game.UI
         // ---------- actions ----------
 
         /// <summary>Progress is saved right after every action of the player.</summary>
-        private void SaveGame() => SaveStorage.Save(session);
+        private void SaveGame()
+        {
+            bool lostCar = drivingCar != null && !session.Player.Owns(drivingCar);
+            ResolveDrivingCar();
+            if (district != null) session.District = district.CaptureState();
+            if (session.District == null) session.District = new CRS.Core.Saves.DistrictData();
+            session.District.selectedListingId = drivingCar?.ListingId ?? 0;
+            if (lostCar) session.District.hasPosition = false;
+            SaveStorage.Save(session);
+        }
 
         private void OnRestart()
         {
@@ -552,10 +570,12 @@ namespace CRS.Game.UI
             restartConfirmUntil = 0;
             if (district != null) district.Exit();
             session = GameSession.NewGame(System.Environment.TickCount);
+            drivingCar = null;
             SaveGame();
             tab = Tab.Market;
             ShowToast(UiText.Get("toast.restarted", lang));
             Redraw(resetScroll: true);
+            OpenDistrict();
         }
 
         private void OnBuy(Listing listing)
@@ -608,7 +628,6 @@ namespace CRS.Game.UI
         private void OpenDistrict()
         {
             if (district != null) { ReturnToDistrict(); return; }
-            SaveGame();
             try
             {
                 district = CRS.Game.World.WorldPrototype.Open(() =>
@@ -620,6 +639,9 @@ namespace CRS.Game.UI
                 }, OpenDistrictMarket, OpenDistrictService);
                 ResolveDrivingCar();
                 district.SetVehicle(drivingCar, lang);
+                district.RestoreState(session.District);
+                district.SetCheckpoint(SaveGame);
+                SaveGame();
                 // Hide the trading screen only after the district has initialized successfully.
                 canvasRoot.gameObject.SetActive(false);
                 enabled = false;
@@ -667,7 +689,7 @@ namespace CRS.Game.UI
             detailsPanel.SetActive(false);
             ResolveDrivingCar();
             district.SetVehicle(drivingCar, lang);
-            district.Resume();
+            if (!district.gameObject.activeSelf) district.Resume();
             canvasRoot.gameObject.SetActive(false);
             enabled = false;
         }

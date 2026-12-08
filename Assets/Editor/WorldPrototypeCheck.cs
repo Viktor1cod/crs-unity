@@ -81,6 +81,10 @@ namespace CRS.Editor
             string result;
             try
             {
+                var existing = UnityEngine.Object.FindAnyObjectByType<WorldPrototype>();
+                if (existing == null) throw new Exception("Game did not start in district");
+                existing.Exit();
+                drivingField.SetValue(marketScreen, null);
                 var session = CRS.Core.Economy.GameSession.NewGame(731);
                 sessionField.SetValue(marketScreen, session);
                 typeof(MarketScreen).GetMethod("OpenDistrict", Flags).Invoke(marketScreen, null);
@@ -120,6 +124,7 @@ namespace CRS.Editor
                 var loaded = CRS.Game.SaveStorage.Load();
                 if (loaded == null || loaded.Player.Money != session.Player.Money || loaded.Player.Garage.Count != 1)
                     throw new Exception("Purchase was not saved");
+                CheckWorldSave(marketScreen, district, body, session);
                 CheckServices(marketScreen, district, body, session);
                 body.position = position; body.rotation = rotation;
                 visit.Invoke(district, null);
@@ -148,7 +153,16 @@ namespace CRS.Editor
                 body.position = new Vector3(22, .65f, 27);
                 typeof(WorldPrototype).GetMethod("VisitNearby", Flags).Invoke(district, null);
                 if (!district.gameObject.activeSelf) throw new Exception("Starter car entered paid service");
-                result = "PASS: garage/workshop/wash transitions; service filters; repair/diagnose/wash/polish; repeat-click protection; saved service state; vehicle selection; removed car fallback; empty/full garage; insufficient funds; distance/speed guards; inspection cancel; repeated entry; shared session; purchase; saved progress; position/rotation restored.";
+                typeof(WorldPrototype).GetMethod("VisitTrading", Flags).Invoke(district, null);
+                var restart = typeof(MarketScreen).GetMethod("OnRestart", Flags);
+                restart.Invoke(marketScreen, null); restart.Invoke(marketScreen, null);
+                district = (WorldPrototype)typeof(MarketScreen).GetField("district", Flags).GetValue(marketScreen);
+                if (district == null || !district.gameObject.activeSelf || district.CurrentVehicle != null)
+                    throw new Exception("New game did not restart in world");
+                var fresh = CRS.Game.SaveStorage.Load();
+                if (fresh.Player.Garage.Count != 0 || fresh.District.x != -40 || fresh.District.z != -35)
+                    throw new Exception("New game kept old world progress");
+                result = "PASS: world-first startup; new game reset; saved selection/position; paused save; unsafe position fallback; garage/workshop/wash transitions; service filters; repair/diagnose/wash/polish; repeat-click protection; saved service state; vehicle selection; removed car fallback; empty/full garage; insufficient funds; distance/speed guards; inspection cancel; repeated entry; shared session; purchase; saved progress; position/rotation restored.";
             }
             catch (Exception e) { result = "FAIL: " + e; }
             finally
@@ -162,6 +176,35 @@ namespace CRS.Editor
             Directory.CreateDirectory("Builds");
             File.WriteAllText("Builds/MarketJourneyCheck.txt", result);
             Debug.Log(result);
+        }
+
+        private static void CheckWorldSave(MarketScreen screen, WorldPrototype district, Rigidbody body,
+            CRS.Core.Economy.GameSession session)
+        {
+            var save = typeof(MarketScreen).GetMethod("SaveGame", Flags);
+            body.position = new Vector3(-40, .65f, 20);
+            body.rotation = Quaternion.Euler(0, 130, 0);
+            save.Invoke(screen, null);
+            var loaded = CRS.Game.SaveStorage.Load();
+            if (loaded.District.selectedListingId != district.CurrentVehicle.ListingId) throw new Exception("Selected car not saved");
+            district.RestoreState(null);
+            district.RestoreState(loaded.District);
+            if (body.position != new Vector3(-40, .65f, 20) || Quaternion.Angle(body.rotation, Quaternion.Euler(0, 130, 0)) > .01f)
+                throw new Exception("World position not restored");
+            typeof(WorldPrototype).GetMethod("VisitTrading", Flags).Invoke(district, null);
+            save.Invoke(screen, null);
+            loaded = CRS.Game.SaveStorage.Load();
+            if (loaded.District.x != -40 || loaded.District.z != 20) throw new Exception("Paused world position lost");
+            typeof(MarketScreen).GetMethod("ReturnToDistrict", Flags).Invoke(screen, null);
+            foreach (var state in new[] {
+                new CRS.Core.Saves.DistrictData { hasPosition = true, x = 22, z = 17 }, // inside workshop
+                new CRS.Core.Saves.DistrictData { hasPosition = true, x = 999, z = 0 },
+                new CRS.Core.Saves.DistrictData { hasPosition = true, x = float.NaN, z = 0 },
+                new CRS.Core.Saves.DistrictData { hasPosition = true, x = -40, z = 20, yaw = float.PositiveInfinity } })
+            {
+                district.RestoreState(state);
+                if (body.position != new Vector3(-40, .65f, -35)) throw new Exception("Unsafe position accepted");
+            }
         }
 
         private static void CheckServices(MarketScreen screen, WorldPrototype district, Rigidbody body,

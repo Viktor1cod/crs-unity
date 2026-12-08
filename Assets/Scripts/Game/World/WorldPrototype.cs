@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using CRS.Game.UI;
 using CRS.Core.Cars;
 using CRS.Core.Economy;
+using CRS.Core.Saves;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
@@ -25,6 +26,8 @@ namespace CRS.Game.World
         private CanvasScaler uiScaler;
         private int viewportWidth, viewportHeight;
         private Action onClose;
+        private Action checkpoint;
+        private float nextCheckpoint;
         private Action<WorldPrototype> onMarket;
         private Action<WorldPrototype, int> onService;
         private Vector3 parkedPosition;
@@ -171,7 +174,7 @@ namespace CRS.Game.World
             top.rectTransform.pivot = new Vector2(.5f, 1); top.rectTransform.sizeDelta = new Vector2(0, 170);
             Ui.Vertical(top.gameObject, 4, Ui.Pad(12));
             var buttons = Ui.CreateRect("Actions", top.transform); Ui.Horizontal(buttons.gameObject, 8);
-            Ui.CreateButton("Return", buttons, 20, Theme.Tab, Close, out var back); back.text = "К торговле";
+            Ui.CreateButton("Return", buttons, 20, Theme.Tab, VisitTrading, out var back); back.text = "К торговле";
             Ui.CreateButton("Reset", buttons, 20, Theme.Tab, ResetCar, out var reset); reset.text = "К гаражу";
             vehicleLabel = Ui.CreateText("Vehicle", top.transform, 19, Color.white);
             SetVehicle(null, Language.Ru);
@@ -231,6 +234,7 @@ namespace CRS.Game.World
         {
             if (car == null) return;
             UpdateViewport();
+            if (Time.unscaledTime >= nextCheckpoint) { nextCheckpoint = Time.unscaledTime + 5f; checkpoint?.Invoke(); }
             Follow(false);
             int nearest = 0; float distance = float.MaxValue;
             for (int i = 0; i < destinations.Count; i++)
@@ -248,7 +252,7 @@ namespace CRS.Game.World
                 ? "Остановитесь на парковке" : location >= 0 ? actions[location] : "";
             status.text = location >= 0
                 ? names[location] + " · парковка\n" + (needsCar ? "Купите машину на авторынке и выберите её в гараже." : "Остановитесь и нажмите кнопку услуги.")
-                : "WASD / стрелки · пробел: тормоз\n" + names[nearest] + ": " + Mathf.RoundToInt(distance) + " м";
+                : (CurrentVehicle == null ? "Первая сделка: купите машину на авторынке.\n" : "WASD / стрелки · пробел: тормоз\n") + names[nearest] + ": " + Mathf.RoundToInt(distance) + " м";
         }
 
         // Destination order: garage, market, workshop, car wash.
@@ -271,17 +275,59 @@ namespace CRS.Game.World
             if (!gameObject.activeSelf || location < 0 || ParkedLocation != location || car.linearVelocity.magnitude >= 1f) return;
             if (location == 1 ? onMarket == null : onService == null) return;
             if (location >= 2 && CurrentVehicle == null) return;
+            PauseFor(() => { if (location == 1) onMarket(this); else onService(this, location); });
+        }
+
+        private void VisitTrading()
+        {
+            if (gameObject.activeSelf && onMarket != null) PauseFor(() => onMarket(this));
+        }
+
+        private void PauseFor(Action action)
+        {
             ClearInput(); speed = 0; car.linearVelocity = Vector3.zero; car.angularVelocity = Vector3.zero;
             parkedPosition = car.position; parkedRotation = car.rotation;
             car.transform.SetPositionAndRotation(parkedPosition, parkedRotation);
             gameObject.SetActive(false);
-            try
-            {
-                if (location == 1) onMarket(this);
-                else onService(this, location);
-            }
+            checkpoint?.Invoke();
+            try { action(); }
             catch (Exception exception) { Resume(); Debug.LogException(exception); }
         }
+
+        public void SetCheckpoint(Action save) { checkpoint = save; nextCheckpoint = Time.unscaledTime + 5f; }
+
+        public DistrictData CaptureState()
+        {
+            var position = gameObject.activeSelf ? car.position : parkedPosition;
+            var rotation = gameObject.activeSelf ? car.rotation : parkedRotation;
+            return new DistrictData { selectedListingId = CurrentVehicle?.ListingId ?? 0,
+                hasPosition = true, x = position.x, z = position.z, yaw = rotation.eulerAngles.y };
+        }
+
+        public void RestoreState(DistrictData state)
+        {
+            var position = Spawn;
+            var rotation = Quaternion.identity;
+            if (state != null && state.hasPosition && Finite(state.x) && Finite(state.z) && Finite(state.yaw)
+                && Mathf.Abs(state.x) <= 64 && Mathf.Abs(state.z) <= 54)
+            {
+                var candidate = new Vector3(state.x, Spawn.y, state.z);
+                var facing = Quaternion.Euler(0, state.yaw, 0);
+                Physics.SyncTransforms();
+                bool blocked = false;
+                foreach (var hit in Physics.OverlapBox(candidate, new Vector3(1.05f, .6f, 2f), facing, ~0, QueryTriggerInteraction.Ignore))
+                    if (hit.attachedRigidbody != car) { blocked = true; break; }
+                if (!blocked) { position = candidate; rotation = facing; }
+            }
+            ClearInput(); speed = 0;
+            car.transform.SetPositionAndRotation(position, rotation);
+            car.position = position; car.rotation = rotation;
+            car.linearVelocity = Vector3.zero; car.angularVelocity = Vector3.zero;
+            parkedPosition = position; parkedRotation = rotation;
+            Follow(true);
+        }
+
+        private static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
 
         public void Resume()
         {
@@ -321,9 +367,10 @@ namespace CRS.Game.World
             worldCamera.transform.position = snap ? target : Vector3.Lerp(worldCamera.transform.position, target, 1 - Mathf.Exp(-8 * Time.unscaledDeltaTime));
         }
         private void ClearInput() { left = right = forward = reverse = brake = false; }
-        private void OnApplicationFocus(bool focus) { if (!focus) { ClearInput(); if (car != null) car.linearVelocity = Vector3.zero; } }
+        private void OnApplicationFocus(bool focus) { if (!focus) { ClearInput(); if (car != null) car.linearVelocity = Vector3.zero; checkpoint?.Invoke(); } }
+        private void OnApplicationQuit() { checkpoint?.Invoke(); }
         private void OnApplicationPause(bool pause) { if (pause) OnApplicationFocus(false); }
-        private void ResetCar() { ClearInput(); speed = 0; car.linearVelocity = Vector3.zero; car.angularVelocity = Vector3.zero; car.position = Spawn; car.rotation = Quaternion.identity; Follow(true); }
+        private void ResetCar() { RestoreState(null); checkpoint?.Invoke(); }
         private void Close() { var callback = onClose; onClose = null; gameObject.SetActive(false); RestoreCameras(); callback?.Invoke(); Destroy(gameObject); }
         private void RestoreCameras() { foreach (var camera in previousCameras) if (camera != null) camera.enabled = true; previousCameras.Clear(); }
         private void OnDestroy() { RestoreCameras(); foreach (var material in materials) Destroy(material); }

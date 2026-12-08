@@ -18,6 +18,8 @@ namespace CRS.Core.Saves
         public const int CurrentVersion = 2;
 
         public int version = CurrentVersion;
+        // Optional additive field: old version-2 saves load without losing progress.
+        public DistrictData district;
         public int seed;
         public int day = 1;
         public long money;
@@ -33,6 +35,16 @@ namespace CRS.Core.Saves
         public List<ListingData> market = new List<ListingData>();
         public List<SaleData> sales = new List<SaleData>();
         public List<SaleRecordData> history = new List<SaleRecordData>();
+    }
+
+    [Serializable]
+    public sealed class DistrictData
+    {
+        public int selectedListingId;
+        public bool hasPosition;
+        public float x, z, yaw;
+
+        public DistrictData Copy() => (DistrictData)MemberwiseClone();
     }
 
     [Serializable]

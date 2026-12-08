@@ -13,6 +13,7 @@ namespace CRS.Core.Economy
     {
         /// <summary>How many finished deals are kept in a save.</summary>
         public const int SavedHistoryLimit = 50;
+        public DistrictData District { get; set; }
 
         // ---------- save ----------
 
@@ -21,6 +22,7 @@ namespace CRS.Core.Economy
         {
             var data = new SaveData
             {
+                district = District?.Copy(),
                 seed = seed,
                 day = Day,
                 money = Player.Money,
@@ -226,6 +228,7 @@ namespace CRS.Core.Economy
                 listings, Math.Max(data.nextListingId, listings.Count == 0 ? 1 : listings.Max(l => l.Id) + 1));
 
             var session = new GameSession(data.seed, data.day, player, market, data.nextBuyerId);
+            session.District = data.district?.Copy();
             session.Reputation = data.reputation;
             session.TutorialDone = data.tutorialDone;
             foreach (var item in data.claims)

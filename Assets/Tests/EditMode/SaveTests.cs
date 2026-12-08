@@ -14,6 +14,34 @@ namespace CRS.Tests
 {
     public class SaveTests
     {
+        [Test]
+        public void DistrictStateSurvivesSaveWithoutSharingMutableData()
+        {
+            var session = GameSession.NewGame(71);
+            session.District = new DistrictData { selectedListingId = 12, hasPosition = true, x = -40, z = 25, yaw = 90 };
+            var data = session.ToSave();
+            session.District.x = 0;
+            var loaded = GameSession.FromSave(data);
+            Assert.AreEqual(-40, loaded.District.x);
+            Assert.AreEqual(25, loaded.District.z);
+            Assert.AreEqual(90, loaded.District.yaw);
+            Assert.AreEqual(12, loaded.District.selectedListingId);
+            Assert.IsTrue(loaded.District.hasPosition);
+            loaded.District.z = 0;
+            Assert.AreEqual(25, data.district.z);
+        }
+
+        [Test]
+        public void LegacySaveWithoutDistrictKeepsProgress()
+        {
+            var session = BusySession();
+            var data = session.ToSave();
+            data.district = null;
+            var loaded = GameSession.FromSave(data);
+            Assert.IsNull(loaded.District);
+            AssertSame(data, loaded.ToSave());
+        }
+
         /// <summary>Compares two pieces of save data field by field.</summary>
         private static void AssertSame(object expected, object actual, string path = "save")
         {
