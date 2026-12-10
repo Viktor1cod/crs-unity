@@ -1,9 +1,14 @@
 """Bake approved Blender materials into one atlas; export five mesh parts for Unity."""
 import bpy, json, os, sys
 from mathutils import Vector
-out=sys.argv[sys.argv.index('--')+1];os.makedirs(out,exist_ok=True)
-bpy.ops.wm.open_mainfile(filepath=os.path.join(os.path.dirname(__file__),'grizzly.blend'))
-collection=bpy.data.collections['GRIZZLY • reference model']
+args=sys.argv[sys.argv.index('--')+1:]
+out=args[0];os.makedirs(out,exist_ok=True)
+source=args[1] if len(args)>1 else os.path.join(os.path.dirname(__file__),'grizzly.blend')
+prefix=args[2] if len(args)>2 else 'grizzly'
+bpy.ops.wm.open_mainfile(filepath=source)
+collection=bpy.data.collections[bpy.context.scene.get('car_collection','GRIZZLY • reference model')]
+wheel_names=['Front left wheel','Front right wheel','Rear left wheel','Rear right wheel']
+origins=[(0,0,0)]+[tuple(bpy.data.objects[n].matrix_world.translation) for n in wheel_names]
 parts=[]
 for ob in list(collection.objects):
     if ob.type not in {'MESH','CURVE'}:continue
@@ -33,9 +38,9 @@ for mat in ob.data.materials:
 scene=bpy.context.scene;scene.render.engine='CYCLES';scene.cycles.samples=1
 scene.render.bake.use_pass_direct=False;scene.render.bake.use_pass_indirect=False;scene.render.bake.use_pass_color=True;scene.render.bake.margin=8
 bpy.ops.object.bake(type='DIFFUSE')
-img.filepath_raw=os.path.join(out,'grizzly-albedo.png');img.file_format='PNG';img.save()
+img.filepath_raw=os.path.join(out,prefix+'-albedo.png');img.file_format='PNG';img.save()
 me=ob.data;me.calc_loop_triangles();uv=me.uv_layers.active.data
-origins=[(0,0,0),(-1.64,-1.08,.5),(-1.64,1.08,.5),(1.80,-1.08,.5),(1.80,1.08,.5)]
+
 def convert(p):return [p[1]*.65,p[2]*.65,-p[0]*.65]
 result=[]
 for group,name in enumerate(['Body','FrontLeft','FrontRight','RearLeft','RearRight']):
@@ -48,5 +53,5 @@ for group,name in enumerate(['Body','FrontLeft','FrontRight','RearLeft','RearRig
             no=me.corner_normals[li].vector;normals.extend([no.y,no.z,-no.x]);uvs.extend(uv[li].uv)
         indices.extend([base,base+2,base+1])
     result.append(dict(name=name,pivot=convert(pivot),positions=positions,normals=normals,uv=uvs,triangles=indices))
-with open(os.path.join(out,'grizzly-mesh.json'),'w') as f:json.dump(dict(parts=result),f,separators=(',',':'))
+with open(os.path.join(out,prefix+'-mesh.json'),'w') as f:json.dump(dict(parts=result,wheelRadius=float(scene.get("wheel_radius",.325))),f,separators=(',',':'))
 print('UNITY_EXPORT',[(p['name'],len(p['triangles'])//3) for p in result])

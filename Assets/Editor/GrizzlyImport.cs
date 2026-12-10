@@ -9,13 +9,22 @@ namespace CRS.Editor
 {
     public static class GrizzlyImport
     {
-        [Serializable] private class Data { public Part[] parts; }
+        [Serializable] private class Data { public Part[] parts; public float wheelRadius; }
         [Serializable] private class Part { public string name; public float[] pivot, positions, normals, uv; public int[] triangles; }
         public static void Build()
         {
-            const string dir = "Assets/Resources/World/Grizzly";
+            Import("Grizzly", "Builds/GrizzlyUnity/grizzly");
+        }
+        public static void BuildVolgar()
+        {
+            Import("Seven", "Builds/VolgarUnity/Seven");
+            Import("Taiga", "Builds/VolgarUnity/Taiga");
+        }
+        private static void Import(string name, string source)
+        {
+            string dir = "Assets/Resources/World/" + name;
             Directory.CreateDirectory(dir);
-            File.Copy("Builds/GrizzlyUnity/grizzly-albedo.png", dir + "/Albedo.png", true);
+            File.Copy(source + "-albedo.png", dir + "/Albedo.png", true);
             AssetDatabase.Refresh();
             var importer = (TextureImporter)AssetImporter.GetAtPath(dir + "/Albedo.png");
             importer.maxTextureSize = 2048; importer.mipmapEnabled = true; importer.textureCompression = TextureImporterCompression.Compressed;
@@ -27,10 +36,11 @@ namespace CRS.Editor
             var savedMaterial = AssetDatabase.LoadAssetAtPath<Material>(dir + "/Paint.mat");
             if (savedMaterial == null) AssetDatabase.CreateAsset(material, dir + "/Paint.mat");
             else { EditorUtility.CopySerialized(material, savedMaterial); UnityEngine.Object.DestroyImmediate(material); material = savedMaterial; EditorUtility.SetDirty(material); }
-            var root = new GameObject("Grizzly");
+            var root = new GameObject(name);
             var motion = root.AddComponent<VehicleMotion>();
             motion.Steering = new Transform[2]; motion.Wheels = new Transform[4];
-            var data = JsonUtility.FromJson<Data>(File.ReadAllText("Builds/GrizzlyUnity/grizzly-mesh.json"));
+            var data = JsonUtility.FromJson<Data>(File.ReadAllText(source + "-mesh.json"));
+            motion.WheelRadius = data.wheelRadius > 0 ? data.wheelRadius : .325f;
             int wheel = 0;
             foreach (var p in data.parts)
             {
@@ -60,9 +70,9 @@ namespace CRS.Editor
                 visual.AddComponent<MeshFilter>().sharedMesh = mesh;
                 visual.AddComponent<MeshRenderer>().sharedMaterial = material;
             }
-            PrefabUtility.SaveAsPrefabAsset(root, dir + "/Grizzly.prefab");
+            PrefabUtility.SaveAsPrefabAsset(root, dir + "/" + name + ".prefab");
             UnityEngine.Object.DestroyImmediate(root); AssetDatabase.SaveAssets();
-            Debug.Log("GRIZZLY IMPORT OK: body + four wheels, shared baked atlas.");
+            Debug.Log(name + " IMPORT OK: body + four wheels, shared baked atlas.");
         }
     }
 }

@@ -21,7 +21,8 @@ namespace CRS.Game.World
         private readonly List<Transform> destinations = new List<Transform>();
         private readonly string[] names = { "Свой гараж", "Авторынок", "СТО", "Автомойка" };
         private Rigidbody car;
-        private GameObject fallbackVisual, grizzlyVisual;
+        private GameObject fallbackVisual;
+        private readonly Dictionary<string, GameObject> vehicleVisuals = new Dictionary<string, GameObject>();
         private VehicleMotion vehicleMotion;
         private Camera worldCamera;
         private Text status;
@@ -154,13 +155,6 @@ namespace CRS.Game.World
             foreach (float x in new[] { -1f, 1f })
                 foreach (float z in new[] { -1.1f, 1.1f })
                     Box("Wheel", new Vector3(x, -.25f, z), new Vector3(.3f, .6f, .7f), roof, false, fallbackVisual.transform);
-            var prefab = Resources.Load<GameObject>("World/Grizzly/Grizzly");
-            if (prefab != null)
-            {
-                grizzlyVisual = Instantiate(prefab, vehicle.transform, false);
-                vehicleMotion = grizzlyVisual.GetComponent<VehicleMotion>();
-                fallbackVisual.SetActive(false);
-            }
             var cameraObject = new GameObject("District camera");
             cameraObject.transform.SetParent(transform, false);
             worldCamera = cameraObject.AddComponent<Camera>();
@@ -357,17 +351,34 @@ namespace CRS.Game.World
         public void SetVehicle(OwnedCar owned, Language language)
         {
             CurrentVehicle = owned;
-            bool usePickup = owned == null || owned.Car.Model.Id == "brockford_grizzly";
-            if (grizzlyVisual != null)
-            {
-                grizzlyVisual.SetActive(usePickup);
-                fallbackVisual.SetActive(!usePickup);
-                vehicleMotion.ResetMotion();
-            }
+            SelectVehicleVisual(owned == null ? "brockford_grizzly" : owned.Car.Model.Id);
             vehicleLabel.text = owned == null
                 ? (language == Language.Ru ? "Стартовый пикап Grizzly · бесплатно" : "Starter Grizzly pickup · free")
                 : (language == Language.Ru ? "За рулём: " : "Driving: ") + owned.Car.Title(language);
             car.gameObject.name = owned == null ? "Starter car" : "Owned car " + owned.ListingId;
+        }
+
+        private void SelectVehicleVisual(string modelId)
+        {
+            string name = modelId == "brockford_grizzly" ? "Grizzly"
+                : modelId == "volgar_seven" ? "Seven" : modelId == "volgar_taiga" ? "Taiga" : null;
+            foreach (var visual in vehicleVisuals.Values) visual.SetActive(false);
+            vehicleMotion = null;
+            GameObject selected = null;
+            if (name != null && !vehicleVisuals.TryGetValue(name, out selected))
+            {
+                var prefab = Resources.Load<GameObject>("World/" + name + "/" + name);
+                if (prefab != null)
+                {
+                    selected = Instantiate(prefab, car.transform, false);
+                    vehicleVisuals.Add(name, selected);
+                }
+            }
+            fallbackVisual.SetActive(selected == null);
+            if (selected == null) return;
+            selected.SetActive(true);
+            vehicleMotion = selected.GetComponent<VehicleMotion>();
+            vehicleMotion.ResetMotion();
         }
 
         public void Exit() => Close();

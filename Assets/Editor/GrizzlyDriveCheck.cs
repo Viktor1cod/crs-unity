@@ -1,5 +1,8 @@
 using System;
 using System.IO;
+using System.Linq;
+using CRS.Core.Cars;
+using CRS.Core.Economy;
 using System.Reflection;
 using CRS.Game.World;
 using UnityEditor;
@@ -17,7 +20,15 @@ namespace CRS.Editor
         private static Vector3 start;
         private static Quaternion wheelStart;
         private static double since;
-        private static int phase;
+        private static int phase, modelIndex;
+        private static readonly string[] Models = { null, "brockford_grizzly", "volgar_seven", "volgar_taiga" };
+        private static OwnedCar Owned(string id)
+        {
+            var brand = BrandCatalog.All.First(b => b.Models.Any(m => m.Id == id));
+            var model = brand.Models.First(m => m.Id == id);
+            return new OwnedCar(900000 + modelIndex, new Car(brand, model, model.YearFrom, 0, 0, false,
+                Car.Components.ToDictionary(c => c, c => 100), null), 1000);
+        }
         public static void Run()
         {
             SessionState.SetBool("GrizzlyHadSave", PlayerPrefs.HasKey("crs.save"));
@@ -32,7 +43,7 @@ namespace CRS.Editor
             {
                 if (state != PlayModeStateChange.EnteredPlayMode || !SessionState.GetBool("GrizzlyDriveCheck", false)) return;
                 SessionState.SetBool("GrizzlyDriveCheck", false);
-                since = EditorApplication.timeSinceStartup; phase = 0;
+                since = EditorApplication.timeSinceStartup; phase = 0; modelIndex = 0;
                 EditorApplication.update += Tick;
             };
         }
@@ -47,9 +58,12 @@ namespace CRS.Editor
                 {
                     world = UnityEngine.Object.FindAnyObjectByType<WorldPrototype>();
                     if (world == null) { Assert(elapsed < 30, "World did not start"); return; }
-                    world.SetVehicle(null, CRS.Core.Cars.Language.Ru);
+                    world.SetVehicle(Models[modelIndex] == null ? null : Owned(Models[modelIndex]), Language.Ru);
                     motion = world.GetComponentInChildren<VehicleMotion>();
-                    Assert(motion != null, "Starter pickup missing");
+                    Assert(motion != null, "Model missing: " + Models[modelIndex]);
+                    string expectedName = modelIndex < 2 ? "Grizzly" : modelIndex == 2 ? "Seven" : "Taiga";
+                    Assert(motion.name.StartsWith(expectedName), "Wrong vehicle selected");
+                    Assert(world.GetComponentsInChildren<VehicleMotion>().Length == 1, "Multiple active models");
                     Assert(motion.Wheels.Length == 4 && motion.Steering.Length == 2, "Wheel rig missing");
                     body = motion.transform.parent.GetComponent<Rigidbody>();
                     world.RestoreState(null); start = body.position; wheelStart = motion.Wheels[0].localRotation;
@@ -81,7 +95,16 @@ namespace CRS.Editor
                 else if (phase == 5 && elapsed > .5)
                 {
                     Assert(body.position.z < start.z - .1f, "Reverse failed"); Input("reverse", false);
-                    Capture(); Finish(null);
+                    Capture();
+                    if (++modelIndex < Models.Length) { phase = 0; since = EditorApplication.timeSinceStartup; }
+                    else
+                    {
+                        world.SetVehicle(Owned("tayoka_corda"), Language.Ru);
+                        Assert(world.GetComponentInChildren<VehicleMotion>() == null, "Fallback retained a 3D model");
+                        world.SetVehicle(null, Language.Ru);
+                        Assert(world.GetComponentInChildren<VehicleMotion>().name.StartsWith("Grizzly"), "Starter restore failed");
+                        Finish(null);
+                    }
                 }
             }
             catch (Exception e) { Finish(e); }
@@ -94,7 +117,7 @@ namespace CRS.Editor
             var rt = new RenderTexture(1200, 800, 24); cam.targetTexture = rt; cam.Render();
             var previous = RenderTexture.active; RenderTexture.active = rt;
             var image = new Texture2D(1200, 800, TextureFormat.RGB24, false); image.ReadPixels(new Rect(0,0,1200,800),0,0); image.Apply();
-            Directory.CreateDirectory("Builds"); File.WriteAllBytes("Builds/GrizzlyInGame.png", image.EncodeToPNG());
+            Directory.CreateDirectory("Builds"); File.WriteAllBytes("Builds/Vehicle-" + (Models[modelIndex] ?? "starter") + ".png", image.EncodeToPNG());
             RenderTexture.active = previous; cam.targetTexture = null; rt.Release();
             UnityEngine.Object.DestroyImmediate(image); UnityEngine.Object.DestroyImmediate(rt); UnityEngine.Object.DestroyImmediate(go);
         }
@@ -105,7 +128,7 @@ namespace CRS.Editor
             else PlayerPrefs.DeleteKey("crs.save");
             PlayerPrefs.Save();
             EditorApplication.update -= Tick; Directory.CreateDirectory("Builds");
-            File.WriteAllText("Builds/GrizzlyDriveCheck.txt", error == null ? "PASS: starter pickup; forward; reverse; wheel spin; steering; body lean; braking; stationary wheels." : error.ToString());
+            File.WriteAllText("Builds/GrizzlyDriveCheck.txt", error == null ? "PASS: starter and owned Grizzly, Seven, Taiga; correct model selection; forward/reverse; wheel spin; steering; body lean; braking; stationary wheels; fallback and starter restoration." : error.ToString());
             if (error != null) Debug.LogException(error);
             EditorApplication.Exit(error == null ? 0 : 1);
         }
