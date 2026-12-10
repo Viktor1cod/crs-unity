@@ -21,6 +21,8 @@ namespace CRS.Game.World
         private readonly List<Transform> destinations = new List<Transform>();
         private readonly string[] names = { "Свой гараж", "Авторынок", "СТО", "Автомойка" };
         private Rigidbody car;
+        private GameObject fallbackVisual, grizzlyVisual;
+        private VehicleMotion vehicleMotion;
         private Camera worldCamera;
         private Text status;
         private CanvasScaler uiScaler;
@@ -143,13 +145,22 @@ namespace CRS.Game.World
             car.constraints = RigidbodyConstraints.FreezePositionY | RigidbodyConstraints.FreezeRotationX | RigidbodyConstraints.FreezeRotationZ;
             car.interpolation = RigidbodyInterpolation.Interpolate;
             car.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
-            Box("Body", Vector3.zero, new Vector3(1.8f, .7f, 3.6f), blue, false, vehicle.transform);
-            Box("Cabin", new Vector3(0, .6f, -.2f), new Vector3(1.5f, .65f, 1.8f), glass, false, vehicle.transform);
-            Box("Hood", new Vector3(0, .4f, 1.2f), new Vector3(1.7f, .15f, .9f), blue, false, vehicle.transform);
-            Box("Headlights", new Vector3(0, .1f, 1.82f), new Vector3(1.5f, .2f, .05f), line, false, vehicle.transform);
+            fallbackVisual = new GameObject("Fallback visual");
+            fallbackVisual.transform.SetParent(vehicle.transform, false);
+            Box("Body", Vector3.zero, new Vector3(1.8f, .7f, 3.6f), blue, false, fallbackVisual.transform);
+            Box("Cabin", new Vector3(0, .6f, -.2f), new Vector3(1.5f, .65f, 1.8f), glass, false, fallbackVisual.transform);
+            Box("Hood", new Vector3(0, .4f, 1.2f), new Vector3(1.7f, .15f, .9f), blue, false, fallbackVisual.transform);
+            Box("Headlights", new Vector3(0, .1f, 1.82f), new Vector3(1.5f, .2f, .05f), line, false, fallbackVisual.transform);
             foreach (float x in new[] { -1f, 1f })
                 foreach (float z in new[] { -1.1f, 1.1f })
-                    Box("Wheel", new Vector3(x, -.25f, z), new Vector3(.3f, .6f, .7f), roof, false, vehicle.transform);
+                    Box("Wheel", new Vector3(x, -.25f, z), new Vector3(.3f, .6f, .7f), roof, false, fallbackVisual.transform);
+            var prefab = Resources.Load<GameObject>("World/Grizzly/Grizzly");
+            if (prefab != null)
+            {
+                grizzlyVisual = Instantiate(prefab, vehicle.transform, false);
+                vehicleMotion = grizzlyVisual.GetComponent<VehicleMotion>();
+                fallbackVisual.SetActive(false);
+            }
             var cameraObject = new GameObject("District camera");
             cameraObject.transform.SetParent(transform, false);
             worldCamera = cameraObject.AddComponent<Camera>();
@@ -222,6 +233,7 @@ namespace CRS.Game.World
             }
 #endif
             throttle = Mathf.Clamp(throttle, -1, 1); steering = Mathf.Clamp(steering, -1, 1);
+            if (vehicleMotion != null) vehicleMotion.SetSteering(steering);
             float actualSpeed = Vector3.Dot(car.linearVelocity, car.transform.forward);
             speed = Mathf.MoveTowards(actualSpeed, braking ? 0 : throttle * (throttle < 0 ? 7 : TopSpeed), (braking ? 30 : throttle == 0 ? 9 : 12) * Time.fixedDeltaTime);
             car.linearVelocity = car.transform.forward * speed;
@@ -286,6 +298,7 @@ namespace CRS.Game.World
         private void PauseFor(Action action)
         {
             ClearInput(); speed = 0; car.linearVelocity = Vector3.zero; car.angularVelocity = Vector3.zero;
+            if (vehicleMotion != null) vehicleMotion.ResetMotion();
             parkedPosition = car.position; parkedRotation = car.rotation;
             car.transform.SetPositionAndRotation(parkedPosition, parkedRotation);
             gameObject.SetActive(false);
@@ -323,6 +336,7 @@ namespace CRS.Game.World
             car.transform.SetPositionAndRotation(position, rotation);
             car.position = position; car.rotation = rotation;
             car.linearVelocity = Vector3.zero; car.angularVelocity = Vector3.zero;
+            if (vehicleMotion != null) vehicleMotion.ResetMotion();
             parkedPosition = position; parkedRotation = rotation;
             Follow(true);
         }
@@ -336,14 +350,22 @@ namespace CRS.Game.World
             gameObject.SetActive(true);
             car.position = parkedPosition; car.rotation = parkedRotation;
             car.linearVelocity = Vector3.zero; car.angularVelocity = Vector3.zero;
+            if (vehicleMotion != null) vehicleMotion.ResetMotion();
             Follow(true);
         }
 
         public void SetVehicle(OwnedCar owned, Language language)
         {
             CurrentVehicle = owned;
+            bool usePickup = owned == null || owned.Car.Model.Id == "brockford_grizzly";
+            if (grizzlyVisual != null)
+            {
+                grizzlyVisual.SetActive(usePickup);
+                fallbackVisual.SetActive(!usePickup);
+                vehicleMotion.ResetMotion();
+            }
             vehicleLabel.text = owned == null
-                ? (language == Language.Ru ? "Стартовая машина · бесплатно" : "Starter car · free")
+                ? (language == Language.Ru ? "Стартовый пикап Grizzly · бесплатно" : "Starter Grizzly pickup · free")
                 : (language == Language.Ru ? "За рулём: " : "Driving: ") + owned.Car.Title(language);
             car.gameObject.name = owned == null ? "Starter car" : "Owned car " + owned.ListingId;
         }
