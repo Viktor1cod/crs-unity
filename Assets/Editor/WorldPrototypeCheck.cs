@@ -154,6 +154,7 @@ namespace CRS.Editor
                 typeof(WorldPrototype).GetMethod("VisitNearby", Flags).Invoke(district, null);
                 if (!district.gameObject.activeSelf) throw new Exception("Starter car entered paid service");
                 typeof(WorldPrototype).GetMethod("VisitTrading", Flags).Invoke(district, null);
+                CheckHandover(marketScreen, district, body);
                 var restart = typeof(MarketScreen).GetMethod("OnRestart", Flags);
                 restart.Invoke(marketScreen, null); restart.Invoke(marketScreen, null);
                 district = (WorldPrototype)typeof(MarketScreen).GetField("district", Flags).GetValue(marketScreen);
@@ -162,7 +163,7 @@ namespace CRS.Editor
                 var fresh = CRS.Game.SaveStorage.Load();
                 if (fresh.Player.Garage.Count != 0 || fresh.District.x != -40 || fresh.District.z != -35)
                     throw new Exception("New game kept old world progress");
-                result = "PASS: world-first startup; new game reset; saved selection/position; paused save; unsafe position fallback; garage/workshop/wash transitions; service filters; repair/diagnose/wash/polish; repeat-click protection; saved service state; vehicle selection; removed car fallback; empty/full garage; insufficient funds; distance/speed guards; inspection cancel; repeated entry; shared session; purchase; saved progress; position/rotation restored.";
+                result = "PASS: handover route, cancellation, reload, exact payment, duplicate/remote/wrong-car guards, replacement and starter; world-first startup; new game reset; saved selection/position; paused save; unsafe position fallback; garage/workshop/wash transitions; service filters; repair/diagnose/wash/polish; repeat-click protection; saved service state; vehicle selection; removed car fallback; empty/full garage; insufficient funds; distance/speed guards; inspection cancel; repeated entry; shared session; purchase; saved progress; position/rotation restored.";
             }
             catch (Exception e) { result = "FAIL: " + e; }
             finally
@@ -176,6 +177,82 @@ namespace CRS.Editor
             Directory.CreateDirectory("Builds");
             File.WriteAllText("Builds/MarketJourneyCheck.txt", result);
             Debug.Log(result);
+        }
+
+        private static void CheckHandover(MarketScreen screen, WorldPrototype district, Rigidbody body)
+        {
+            var session = CRS.Core.Economy.GameSession.NewGame(918);
+            session.Player.Earn(1000000);
+            var cars = session.Market.Listings.Take(2).Select((l, i) => new CRS.Core.Economy.OwnedCar(9100+i, l.Car, 1000)).ToArray();
+            foreach (var owned in cars)
+            {
+                session.Player.AddCar(owned);
+                session.ListForSale(owned, CRS.Core.Selling.SalePricing.PriceAt(owned.Car, -10));
+            }
+            for (int day = 0; day < 60 && cars.Any(c => session.SaleFor(c).Offers.Count == 0); day++) session.NextDay();
+            if (cars.Any(c => session.SaleFor(c).Offers.Count == 0)) throw new Exception("Handover fixture has no buyers");
+            var sessionField = typeof(MarketScreen).GetField("session", Flags);
+            var drivingField = typeof(MarketScreen).GetField("drivingCar", Flags);
+            var sell = typeof(MarketScreen).GetMethod("OnSell", Flags);
+            var trade = typeof(WorldPrototype).GetMethod("VisitTrading", Flags);
+            var visit = typeof(WorldPrototype).GetMethod("VisitNearby", Flags);
+            var close = typeof(MarketScreen).GetMethod("CloseDetails", Flags);
+            var resume = typeof(MarketScreen).GetMethod("ReturnToDistrict", Flags);
+            var open = typeof(MarketScreen).GetMethod("OpenWorkshop", Flags);
+            var view = typeof(MarketScreen).GetField("workshopView", Flags);
+            sessionField.SetValue(screen, session); drivingField.SetValue(screen, cars[0]);
+            district.SetVehicle(cars[0], CRS.Core.Cars.Language.Ru); district.RestoreState(null);
+            var first = cars[0]; var offer = session.SaleFor(first).Offers[0];
+            long money = session.Player.Money;
+            trade.Invoke(district, null); open.Invoke(screen, new object[] { first });
+            sell.Invoke(screen, new object[] { first, offer });
+            if (!district.gameObject.activeSelf || !district.HeadingToHandover || session.Player.Money != money || !session.Player.Owns(first))
+                throw new Exception("Route sold car before handover");
+            // A stale/forged confirmation screen cannot sell remotely.
+            view.SetValue(screen, Enum.Parse(view.FieldType, "Handover"));
+            sell.Invoke(screen, new object[] { first, offer });
+            if (session.Player.Money != money || !session.Player.Owns(first)) throw new Exception("Remote handover accepted");
+            resume.Invoke(screen, null);
+            body.position = WorldPrototype.HandoverPoint; body.linearVelocity = Vector3.forward * 3;
+            visit.Invoke(district, null);
+            if (!district.gameObject.activeSelf) throw new Exception("Handover opened while moving");
+            body.linearVelocity = Vector3.zero; visit.Invoke(district, null);
+            if (district.gameObject.activeSelf || view.GetValue(screen).ToString() != "Handover") throw new Exception("Handover screen did not open");
+            sell.Invoke(screen, new object[] { cars[1], session.SaleFor(cars[1]).Offers[0] });
+            if (session.Player.Garage.Count != 2 || session.Player.Money != money) throw new Exception("Wrong car handed over");
+            close.Invoke(screen, null);
+            if (!district.gameObject.activeSelf || session.Player.Garage.Count != 2 || session.Player.Money != money) throw new Exception("Cancel changed sale");
+            district.CancelHandover();
+            if (CRS.Game.SaveStorage.Load().District.handoverTarget) throw new Exception("Route cancellation not saved");
+            district.PlanHandover();
+            // Reload the actual save, including buyer offers and the route/parked position.
+            session = CRS.Game.SaveStorage.Load(); sessionField.SetValue(screen, session);
+            first = session.Player.Garage.First(c => c.ListingId == 9100);
+            drivingField.SetValue(screen, first); district.SetVehicle(first, CRS.Core.Cars.Language.Ru); district.RestoreState(session.District);
+            if (!district.HeadingToHandover || !district.CanHandover(first)) throw new Exception("Handover route/position lost after reload");
+            var staleRoute = district.CaptureState(); staleRoute.selectedListingId = 99999;
+            district.RestoreState(staleRoute);
+            if (district.HeadingToHandover) throw new Exception("Route restored for a missing car");
+            district.RestoreState(session.District);
+            offer = session.SaleFor(first).Offers[0]; long price = offer.Price;
+            visit.Invoke(district, null); sell.Invoke(screen, new object[] { first, offer });
+            sell.Invoke(screen, new object[] { first, offer });
+            if (session.Player.Money != money + price || session.Player.Garage.Count != 1 || district.CurrentVehicle == null || district.CurrentVehicle.ListingId != 9101)
+                throw new Exception("Handover payment, duplicate protection or replacement car failed");
+            if (!district.gameObject.activeSelf || district.HeadingToHandover || body.position != new Vector3(-40,.65f,-35)) throw new Exception("Post-sale return failed");
+            var saved = CRS.Game.SaveStorage.Load();
+            if (saved.Player.Money != session.Player.Money || saved.Player.Garage.Count != 1 || saved.District.selectedListingId != 9101)
+                throw new Exception("Completed sale not saved");
+            var last = session.Player.Garage[0]; offer = session.SaleFor(last).Offers[0]; price = offer.Price; money = session.Player.Money;
+            trade.Invoke(district, null); open.Invoke(screen, new object[] { last }); sell.Invoke(screen, new object[] { last, offer });
+            body.position = WorldPrototype.HandoverPoint; body.linearVelocity = Vector3.zero;
+            visit.Invoke(district, null); sell.Invoke(screen, new object[] { last, offer });
+            if (session.Player.Garage.Count != 0 || session.Player.Money != money + price || district.CurrentVehicle != null)
+                throw new Exception("Last car sale did not use starter");
+            body.position = WorldPrototype.HandoverPoint; visit.Invoke(district, null);
+            if (!district.gameObject.activeSelf) throw new Exception("Starter entered handover");
+            saved = CRS.Game.SaveStorage.Load();
+            if (saved.Player.Garage.Count != 0 || saved.District.selectedListingId != 0 || saved.District.handoverTarget) throw new Exception("Empty garage sale save invalid");
         }
 
         private static void CheckWorldSave(MarketScreen screen, WorldPrototype district, Rigidbody body,

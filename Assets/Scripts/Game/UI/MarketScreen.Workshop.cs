@@ -18,7 +18,7 @@ namespace CRS.Game.UI
     {
         /// <summary>The player chose to keep the rolled-back odometer reading in the ad.</summary>
         private bool hideRealMileage;
-        private enum WorkshopView { All, Repair, Wash }
+        private enum WorkshopView { All, Repair, Wash, Handover }
         private WorkshopView workshopView;
 
         /// <summary>The player knows the odometer was rolled back and can choose what the ad says.</summary>
@@ -48,6 +48,19 @@ namespace CRS.Game.UI
                 : lang == Language.Ru ? "Вернуться в район" : "Return to district";
             ClearChildren(detailsContent);
 
+            if (workshopView == WorkshopView.Handover)
+            {
+                AddSection(lang == Language.Ru ? "Передача автомобиля" : "Vehicle handover");
+                AddLine(car.Title(lang), Theme.Text);
+                AddLine(lang == Language.Ru
+                    ? "Подтвердите предложение покупателя. До подтверждения машина и деньги остаются у вас. Возврат в район отменяет только встречу."
+                    : "Confirm a buyer offer to hand over the car. Until then, you keep the vehicle. Returning to the district cancels only this meeting.", Theme.Muted);
+                var pendingSale = session.SaleFor(owned);
+                if (pendingSale == null)
+                    AddLine(lang == Language.Ru ? "Машина не выставлена на продажу. Создайте объявление в гараже." : "This car is not listed. Create an ad in your garage.", Theme.Muted);
+                else AddSaleSection(owned, pendingSale);
+                return;
+            }
             long valueNow = Workshop.EstimateNow(owned);
             if (workshopView == WorkshopView.All)
             {
@@ -220,7 +233,9 @@ namespace CRS.Game.UI
             var main = Ui.CreateRect("Main", card.transform);
             Ui.Horizontal(main.gameObject, 10);
             var sell = Ui.CreateButton("Sell", main, 22, Theme.Buy, () => OnSell(owned, offer), out var sellLabel);
-            sellLabel.text = UiText.Format("sale.sell_btn", lang, MoneyFormat.Format(offer.Price));
+            sellLabel.text = workshopView == WorkshopView.Handover
+                ? (lang == Language.Ru ? "Передать за " : "Hand over for ") + MoneyFormat.Format(offer.Price)
+                : (lang == Language.Ru ? "К месту передачи · " : "Drive to handover · ") + MoneyFormat.Format(offer.Price);
             Ui.Layout(sell, minWidth: 200, preferredWidth: 0, flexibleWidth: 1, minHeight: 56);
             var decline = Ui.CreateButton("Decline", main, 22, Theme.Tab, () => OnDecline(owned, offer), out var declineLabel);
             declineLabel.text = UiText.Get("sale.decline", lang);
@@ -308,6 +323,20 @@ namespace CRS.Game.UI
 
         private void OnSell(OwnedCar owned, BuyerOffer offer)
         {
+            var sale = session.SaleFor(owned);
+            if (!session.Player.Owns(owned) || sale == null || offer == null || offer.HasLeft || !sale.Contains(offer)) return;
+            if (workshopView != WorkshopView.Handover)
+            {
+                drivingCar = owned;
+                if (district == null) OpenDistrict(); else ReturnToDistrict();
+                if (district != null) { district.PlanHandover(); SaveGame(); }
+                return;
+            }
+            if (district == null || !district.CanHandover(owned))
+            {
+                ShowToast(lang == Language.Ru ? "Остановитесь на парковке передачи на продаваемой машине." : "Park the car being sold at the handover point.");
+                return;
+            }
             var record = session.Sell(owned, offer);
             if (record == null)
             {
@@ -316,10 +345,13 @@ namespace CRS.Game.UI
             }
 
             PlatformRuntime.Instance.SaleSound();
+            ResolveDrivingCar();
+            district.SetVehicle(drivingCar, lang);
+            district.RestoreState(null);
             SaveGame();
             ShowToast(UiText.Format("toast.sold", lang, record.Car.Title(lang),
                 MoneyFormat.Format(record.SalePrice), MoneyFormat.Format(record.Profit)));
-            // The car is gone: back to the garage list.
+            // Continue at the garage in another owned car, or the starter if none remain.
             CloseDetails();
         }
 

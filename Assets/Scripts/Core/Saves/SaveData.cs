@@ -42,6 +42,7 @@ namespace CRS.Core.Saves
     {
         public int selectedListingId;
         public bool hasPosition;
+        public bool handoverTarget; // Optional in version-2 saves.
         public float x, z, yaw;
 
         public DistrictData Copy() => (DistrictData)MemberwiseClone();

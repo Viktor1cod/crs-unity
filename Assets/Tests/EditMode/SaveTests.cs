@@ -18,7 +18,7 @@ namespace CRS.Tests
         public void DistrictStateSurvivesSaveWithoutSharingMutableData()
         {
             var session = GameSession.NewGame(71);
-            session.District = new DistrictData { selectedListingId = 12, hasPosition = true, x = -40, z = 25, yaw = 90 };
+            session.District = new DistrictData { selectedListingId = 12, hasPosition = true, handoverTarget = true, x = -40, z = 25, yaw = 90 };
             var data = session.ToSave();
             session.District.x = 0;
             var loaded = GameSession.FromSave(data);
@@ -27,6 +27,7 @@ namespace CRS.Tests
             Assert.AreEqual(90, loaded.District.yaw);
             Assert.AreEqual(12, loaded.District.selectedListingId);
             Assert.IsTrue(loaded.District.hasPosition);
+            Assert.IsTrue(loaded.District.handoverTarget);
             loaded.District.z = 0;
             Assert.AreEqual(25, data.district.z);
         }

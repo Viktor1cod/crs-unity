@@ -19,7 +19,7 @@ namespace CRS.Game.World
         private readonly List<Camera> previousCameras = new List<Camera>();
         private readonly List<Material> materials = new List<Material>();
         private readonly List<Transform> destinations = new List<Transform>();
-        private readonly string[] names = { "Свой гараж", "Авторынок", "СТО", "Автомойка" };
+        private readonly string[] names = { "Свой гараж", "Авторынок", "СТО", "Автомойка", "Передача авто" };
         private Rigidbody car;
         private GameObject fallbackVisual;
         private readonly Dictionary<string, GameObject> vehicleVisuals = new Dictionary<string, GameObject>();
@@ -36,6 +36,9 @@ namespace CRS.Game.World
         private Vector3 parkedPosition;
         private Quaternion parkedRotation;
         private Button marketButton;
+        private GameObject cancelHandoverButton;
+        public bool HeadingToHandover { get; private set; }
+        public static readonly Vector3 HandoverPoint = new Vector3(50, .65f, 0);
         private Text marketLabel;
         private Text vehicleLabel;
         public OwnedCar CurrentVehicle { get; private set; }
@@ -136,6 +139,17 @@ namespace CRS.Game.World
                 text.anchor = TextAnchor.MiddleCenter; text.color = Color.white;
                 sign.GetComponent<MeshRenderer>().sharedMaterial = Ui.Font.material;
             }
+            Box("Handover driveway", new Vector3(46, .025f, 0), new Vector3(18, .02f, 10), road, false);
+            var handover = Box("Handover parking", new Vector3(50, .06f, 0), new Vector3(8, .04f, 7), blue, false);
+            destinations.Add(handover.transform);
+            var handoverSign = new GameObject("Handover sign");
+            handoverSign.transform.SetParent(transform, false);
+            handoverSign.transform.position = new Vector3(52, 4, 4);
+            handoverSign.transform.rotation = Quaternion.Euler(55, 0, 0);
+            var signText = handoverSign.AddComponent<TextMesh>();
+            signText.text = "Передача авто"; signText.font = Ui.Font; signText.fontSize = 64;
+            signText.characterSize = .26f; signText.anchor = TextAnchor.MiddleCenter; signText.color = Color.white;
+            handoverSign.GetComponent<MeshRenderer>().sharedMaterial = Ui.Font.material;
             var vehicle = new GameObject("Test car");
             vehicle.transform.SetParent(transform, false);
             vehicle.transform.position = Spawn;
@@ -181,6 +195,8 @@ namespace CRS.Game.World
             var buttons = Ui.CreateRect("Actions", top.transform); Ui.Horizontal(buttons.gameObject, 8);
             Ui.CreateButton("Return", buttons, 20, Theme.Tab, VisitTrading, out var back); back.text = "К торговле";
             Ui.CreateButton("Reset", buttons, 20, Theme.Tab, ResetCar, out var reset); reset.text = "К гаражу";
+            cancelHandoverButton = Ui.CreateButton("Cancel handover route", buttons, 18, Theme.Tab, CancelHandover, out var cancelLabel).gameObject;
+            cancelLabel.text = "Отменить поездку"; cancelHandoverButton.SetActive(false);
             vehicleLabel = Ui.CreateText("Vehicle", top.transform, 19, Color.white);
             SetVehicle(null, Language.Ru);
             status = Ui.CreateText("Status", top.transform, 19, Color.white);
@@ -248,12 +264,14 @@ namespace CRS.Game.World
                 float d = Vector3.Distance(car.position, destinations[i].position);
                 if (d < distance) { distance = d; nearest = i; }
             }
+            if (HeadingToHandover) { nearest = 4; distance = Vector3.Distance(car.position, HandoverPoint); }
+            cancelHandoverButton.SetActive(HeadingToHandover);
             int location = ParkedLocation;
             bool supported = location == 1 ? onMarket != null : onService != null;
             bool needsCar = location >= 2 && CurrentVehicle == null;
             marketButton.gameObject.SetActive(location >= 0 && supported);
             marketButton.interactable = car.linearVelocity.magnitude < 1f && !needsCar;
-            string[] actions = { "Открыть гараж", "Посмотреть машины", "Ремонт и диагностика", "Мойка и полировка" };
+            string[] actions = { "Открыть гараж", "Посмотреть машины", "Ремонт и диагностика", "Мойка и полировка", "Встретить покупателя" };
             marketLabel.text = needsCar ? "Нужна своя машина" : car.linearVelocity.magnitude >= 1f
                 ? "Остановитесь на парковке" : location >= 0 ? actions[location] : "";
             status.text = location >= 0
@@ -261,7 +279,7 @@ namespace CRS.Game.World
                 : (CurrentVehicle == null ? "Первая сделка: купите машину на авторынке.\n" : "WASD / стрелки · пробел: тормоз\n") + names[nearest] + ": " + Mathf.RoundToInt(distance) + " м";
         }
 
-        // Destination order: garage, market, workshop, car wash.
+        // Destination order: garage, market, workshop, car wash, handover.
         private int ParkedLocation
         {
             get
@@ -301,6 +319,19 @@ namespace CRS.Game.World
             catch (Exception exception) { Resume(); Debug.LogException(exception); }
         }
 
+        public void PlanHandover()
+        {
+            HeadingToHandover = CurrentVehicle != null;
+            checkpoint?.Invoke();
+        }
+        public void CancelHandover() { HeadingToHandover = false; checkpoint?.Invoke(); }
+        public bool CanHandover(OwnedCar owned)
+        {
+            if (owned == null || !ReferenceEquals(CurrentVehicle, owned) || car.linearVelocity.magnitude >= 1f) return false;
+            var position = gameObject.activeSelf ? car.position : parkedPosition;
+            return Vector2.Distance(new Vector2(position.x, position.z), new Vector2(HandoverPoint.x, HandoverPoint.z)) < 7f;
+        }
+
         public void SetCheckpoint(Action save) { checkpoint = save; nextCheckpoint = Time.unscaledTime + 5f; }
 
         public DistrictData CaptureState()
@@ -308,11 +339,13 @@ namespace CRS.Game.World
             var position = gameObject.activeSelf ? car.position : parkedPosition;
             var rotation = gameObject.activeSelf ? car.rotation : parkedRotation;
             return new DistrictData { selectedListingId = CurrentVehicle?.ListingId ?? 0,
-                hasPosition = true, x = position.x, z = position.z, yaw = rotation.eulerAngles.y };
+                handoverTarget = HeadingToHandover, hasPosition = true, x = position.x, z = position.z, yaw = rotation.eulerAngles.y };
         }
 
         public void RestoreState(DistrictData state)
         {
+            HeadingToHandover = state != null && state.handoverTarget && CurrentVehicle != null
+                && state.selectedListingId == CurrentVehicle.ListingId;
             var position = Spawn;
             var rotation = Quaternion.identity;
             if (state != null && state.hasPosition && Finite(state.x) && Finite(state.z) && Finite(state.yaw)
@@ -350,6 +383,7 @@ namespace CRS.Game.World
 
         public void SetVehicle(OwnedCar owned, Language language)
         {
+            if (!ReferenceEquals(CurrentVehicle, owned)) HeadingToHandover = false;
             CurrentVehicle = owned;
             SelectVehicleVisual(owned == null ? "brockford_grizzly" : owned.Car.Model.Id);
             vehicleLabel.text = owned == null

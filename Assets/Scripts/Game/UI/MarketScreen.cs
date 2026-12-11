@@ -676,7 +676,7 @@ namespace CRS.Game.UI
             var owned = world.CurrentVehicle;
             if (!session.Player.Owns(owned)) { ReturnToDistrict(); return; }
             OpenWorkshop(owned);
-            workshopView = location == 2 ? WorkshopView.Repair : WorkshopView.Wash;
+            workshopView = location == 4 ? WorkshopView.Handover : location == 2 ? WorkshopView.Repair : WorkshopView.Wash;
             RedrawDetails(resetScroll: true);
         }
 
